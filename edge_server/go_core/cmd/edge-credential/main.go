@@ -10,6 +10,7 @@ import (
 	"strings"
 	"time"
 
+	"edge_server/go_core/internal/cliinput"
 	"edge_server/go_core/internal/credentialinstall"
 	"edge_server/go_core/internal/state"
 )
@@ -40,12 +41,51 @@ type edgeCredentialDependencies struct {
 }
 
 func main() {
-	code := runEdgeCredential(context.Background(), os.Args[1:], os.Stdin, os.Stdout, os.Stderr, edgeCredentialDependencies{})
+	interactive := cliinput.IsInteractive(os.Stdin)
+	code := runEdgeCredentialWithPrompt(
+		context.Background(),
+		os.Args[1:],
+		os.Stdin,
+		os.Stdout,
+		os.Stderr,
+		interactive,
+		edgeCredentialDependencies{},
+	)
+	if code != 0 && interactive {
+		cliinput.Pause(os.Stdin, os.Stdout)
+	}
 	os.Exit(code)
 }
 
 func runEdgeCredential(ctx context.Context, args []string, stdin io.Reader, stdout io.Writer, stderr io.Writer, deps edgeCredentialDependencies) int {
+	return runEdgeCredentialWithPrompt(ctx, args, stdin, stdout, stderr, false, deps)
+}
+
+func runEdgeCredentialWithPrompt(
+	ctx context.Context,
+	args []string,
+	stdin io.Reader,
+	stdout io.Writer,
+	stderr io.Writer,
+	allowPrompt bool,
+	deps edgeCredentialDependencies,
+) int {
+	if allowPrompt && len(args) == 0 {
+		args = []string{"install"}
+	}
 	options, err := parseEdgeCredentialArgs(args, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "edge-credential: %v\n", err)
+		return 2
+	}
+	options.configPath, err = cliinput.ResolveConfigPath(
+		options.configPath,
+		allowPrompt,
+		stdin,
+		stdout,
+		"Enter edge runtime config path: ",
+		"--config is required",
+	)
 	if err != nil {
 		fmt.Fprintf(stderr, "edge-credential: %v\n", err)
 		return 2
@@ -94,10 +134,6 @@ func parseEdgeCredentialArgs(args []string, stderr io.Writer) (edgeCredentialOpt
 	if options.fromStdin {
 		options.mode = installModeStdin
 	}
-	if options.configPath == "" {
-		return edgeCredentialOptions{}, fmt.Errorf("--config is required")
-	}
-
 	return options, nil
 }
 

@@ -56,6 +56,9 @@ export const ENV = {
     /** Node environment */
     NODE_ENV: process.env['NODE_ENV'] ?? 'development',
 
+    /** Express HTTP bind host */
+    HOST: optional_non_empty_string('HOST', '127.0.0.1'),
+
     /** Express HTTP port */
     PORT: optional_int('PORT', 4000),
 

@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"edge_server/go_core/internal/cliinput"
 	"edge_server/go_core/internal/configurator"
 )
 
@@ -34,12 +35,48 @@ type edgeConfiguratorDependencies struct {
 }
 
 func main() {
-	code := runEdgeConfigurator(context.Background(), os.Args[1:], os.Stdout, os.Stderr, edgeConfiguratorDependencies{})
+	interactive := cliinput.IsInteractive(os.Stdin)
+	code := runEdgeConfiguratorWithInput(
+		context.Background(),
+		os.Args[1:],
+		os.Stdin,
+		os.Stdout,
+		os.Stderr,
+		interactive,
+		edgeConfiguratorDependencies{},
+	)
+	if code != 0 && interactive {
+		cliinput.Pause(os.Stdin, os.Stdout)
+	}
 	os.Exit(code)
 }
 
 func runEdgeConfigurator(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer, deps edgeConfiguratorDependencies) int {
+	return runEdgeConfiguratorWithInput(ctx, args, nil, stdout, stderr, false, deps)
+}
+
+func runEdgeConfiguratorWithInput(
+	ctx context.Context,
+	args []string,
+	stdin io.Reader,
+	stdout io.Writer,
+	stderr io.Writer,
+	allowPrompt bool,
+	deps edgeConfiguratorDependencies,
+) int {
 	options, err := parseEdgeConfiguratorArgs(args, stderr)
+	if err != nil {
+		fmt.Fprintf(stderr, "edge-configurator: %v\n", err)
+		return 2
+	}
+	options.configPath, err = cliinput.ResolveConfigPath(
+		options.configPath,
+		allowPrompt,
+		stdin,
+		stdout,
+		"Enter edge runtime config path: ",
+		"--config is required",
+	)
 	if err != nil {
 		fmt.Fprintf(stderr, "edge-configurator: %v\n", err)
 		return 2
@@ -74,10 +111,6 @@ func parseEdgeConfiguratorArgs(args []string, stderr io.Writer) (edgeConfigurato
 	options := edgeConfiguratorOptions{
 		configPath: strings.TrimSpace(*configPath),
 	}
-	if options.configPath == "" {
-		return edgeConfiguratorOptions{}, fmt.Errorf("--config is required")
-	}
-
 	return options, nil
 }
 

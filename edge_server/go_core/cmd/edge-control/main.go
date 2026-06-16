@@ -11,6 +11,7 @@ import (
 	"strconv"
 	"strings"
 
+	"edge_server/go_core/internal/cliinput"
 	"edge_server/go_core/internal/config"
 	"edge_server/go_core/internal/source"
 )
@@ -35,13 +36,53 @@ type commandResultOutput struct {
 }
 
 func main() {
-	code := runEdgeControl(context.Background(), os.Args[1:], os.Stdout, os.Stderr, edgeControlDependencies{})
+	interactive := cliinput.IsInteractive(os.Stdin)
+	code := runEdgeControlWithInput(
+		context.Background(),
+		os.Args[1:],
+		os.Stdin,
+		os.Stdout,
+		os.Stderr,
+		interactive,
+		edgeControlDependencies{},
+	)
+	if code != 0 && interactive {
+		cliinput.Pause(os.Stdin, os.Stdout)
+	}
 	os.Exit(code)
 }
 
 func runEdgeControl(ctx context.Context, args []string, stdout io.Writer, stderr io.Writer, deps edgeControlDependencies) int {
+	return runEdgeControlWithInput(ctx, args, nil, stdout, stderr, false, deps)
+}
+
+func runEdgeControlWithInput(
+	ctx context.Context,
+	args []string,
+	stdin io.Reader,
+	stdout io.Writer,
+	stderr io.Writer,
+	allowPrompt bool,
+	deps edgeControlDependencies,
+) int {
 	options, err := parseEdgeControlArgs(args, stderr)
 	if err != nil {
+		fmt.Fprintf(stderr, "edge-control: %v\n", err)
+		return 2
+	}
+	options.configPath, err = cliinput.ResolveConfigPath(
+		options.configPath,
+		allowPrompt,
+		stdin,
+		stdout,
+		"Enter edge runtime config path: ",
+		"--config is required",
+	)
+	if err != nil {
+		fmt.Fprintf(stderr, "edge-control: %v\n", err)
+		return 2
+	}
+	if err := validateEdgeControlOptions(options); err != nil {
 		fmt.Fprintf(stderr, "edge-control: %v\n", err)
 		return 2
 	}
@@ -97,20 +138,11 @@ func parseEdgeControlArgs(args []string, stderr io.Writer) (edgeControlOptions, 
 	}
 	valueRaw := strings.TrimSpace(*value)
 
-	if options.configPath == "" {
-		return edgeControlOptions{}, fmt.Errorf("--config is required")
-	}
-	if options.deviceID == "" {
-		return edgeControlOptions{}, fmt.Errorf("--device is required")
-	}
-	if options.command == "" {
-		return edgeControlOptions{}, fmt.Errorf("--command is required")
+	if options.command == "" || valueRaw == "" {
+		return options, nil
 	}
 	if options.command != "set_bool" && options.command != "set_number" {
 		return edgeControlOptions{}, fmt.Errorf("--command must be set_bool or set_number")
-	}
-	if valueRaw == "" {
-		return edgeControlOptions{}, fmt.Errorf("--value is required")
 	}
 
 	switch options.command {
@@ -135,6 +167,23 @@ func parseEdgeControlArgs(args []string, stderr io.Writer) (edgeControlOptions, 
 	}
 
 	return options, nil
+}
+
+func validateEdgeControlOptions(options edgeControlOptions) error {
+	if options.deviceID == "" {
+		return fmt.Errorf("--device is required")
+	}
+	if options.command == "" {
+		return fmt.Errorf("--command is required")
+	}
+	if options.command != "set_bool" && options.command != "set_number" {
+		return fmt.Errorf("--command must be set_bool or set_number")
+	}
+	if options.value == nil {
+		return fmt.Errorf("--value is required")
+	}
+
+	return nil
 }
 
 func executeLocalCommand(ctx context.Context, options edgeControlOptions, deps edgeControlDependencies) (source.CommandResult, error) {

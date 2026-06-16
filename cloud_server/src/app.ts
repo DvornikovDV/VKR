@@ -52,8 +52,8 @@ async function start(): Promise<void> {
     }
     await ensureTelemetryCollection(mongoose.connection);
 
-    server.listen(ENV.PORT, () => {
-        console.log(`[cloud-server] Running on http://localhost:${ENV.PORT} (${ENV.NODE_ENV})`);
+    server.listen(ENV.PORT, ENV.HOST, () => {
+        console.log(`[cloud-server] Running on http://${ENV.HOST}:${ENV.PORT} (${ENV.NODE_ENV})`);
     });
 }
 

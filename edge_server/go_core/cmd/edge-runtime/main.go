@@ -3,38 +3,47 @@ package main
 import (
 	"context"
 	"flag"
-	"log"
+	"fmt"
 	"os"
 	"os/signal"
 	"strings"
 	"syscall"
 	"time"
 
+	"edge_server/go_core/internal/cliinput"
 	"edge_server/go_core/internal/cloud"
 	"edge_server/go_core/internal/config"
 	"edge_server/go_core/internal/runtimeapp"
 )
 
 func main() {
+	interactive := cliinput.IsInteractive(os.Stdin)
 	configPathFlag := flag.String("config", "", "Path to operator-provided runtime config YAML")
 	flag.Parse()
 
-	configPath := firstNonEmpty(
-		*configPathFlag,
-		os.Getenv("EDGE_CONFIG_PATH"),
+	configPath, err := cliinput.ResolveConfigPath(
+		firstNonEmpty(*configPathFlag, os.Getenv("EDGE_CONFIG_PATH")),
+		interactive,
+		os.Stdin,
+		os.Stdout,
+		"Enter edge runtime config path: ",
+		"edge runtime requires --config or EDGE_CONFIG_PATH to construct the cloud transport",
 	)
-	if strings.TrimSpace(configPath) == "" {
-		log.Fatalf("edge runtime requires --config or EDGE_CONFIG_PATH to construct the cloud transport")
+	if err != nil {
+		exitWithError(interactive, "edge runtime config path failed: %v", err)
+		return
 	}
 
 	cfg, err := config.LoadFromFile(configPath)
 	if err != nil {
-		log.Fatalf("edge runtime config load failed: %v", err)
+		exitWithError(interactive, "edge runtime config load failed: %v", err)
+		return
 	}
 
 	transport, err := cloud.NewWebSocketTransport(buildWebSocketTransportConfig(cfg))
 	if err != nil {
-		log.Fatalf("edge runtime transport setup failed: %v", err)
+		exitWithError(interactive, "edge runtime transport setup failed: %v", err)
+		return
 	}
 
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
@@ -42,10 +51,12 @@ func main() {
 
 	process, err := runtimeapp.New(ctx, cfg, transport)
 	if err != nil {
-		log.Fatalf("edge runtime app setup failed: %v", err)
+		exitWithError(interactive, "edge runtime app setup failed: %v", err)
+		return
 	}
 	if err := process.Runner.Run(ctx); err != nil {
-		log.Fatalf("edge runtime failed: %v", err)
+		exitWithError(interactive, "edge runtime failed: %v", err)
+		return
 	}
 }
 
@@ -66,4 +77,12 @@ func firstNonEmpty(values ...string) string {
 	}
 
 	return ""
+}
+
+func exitWithError(interactive bool, format string, args ...any) {
+	fmt.Fprintf(os.Stderr, format+"\n", args...)
+	if interactive {
+		cliinput.Pause(os.Stdin, os.Stdout)
+	}
+	os.Exit(1)
 }
