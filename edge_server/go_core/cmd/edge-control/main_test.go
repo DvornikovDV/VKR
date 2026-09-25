@@ -91,6 +91,36 @@ func TestEdgeControlValidatesRequiredArguments(t *testing.T) {
 	}
 }
 
+func TestEdgeControlSourceFactoriesRegisterModbusTCPAndRTU(t *testing.T) {
+	factories := edgeControlSourceFactories()
+
+	tcpFactory, ok := factories[source.ModbusTCPKind]
+	if !ok {
+		t.Fatalf("edge-control source registry does not include %q", source.ModbusTCPKind)
+	}
+	tcpAdapter, err := tcpFactory()
+	if err != nil {
+		t.Fatalf("create %q adapter: %v", source.ModbusTCPKind, err)
+	}
+	if _, ok := tcpAdapter.(*source.ModbusTCPAdapter); !ok {
+		t.Fatalf("%q resolved to %T, want *source.ModbusTCPAdapter", source.ModbusTCPKind, tcpAdapter)
+	}
+	defer tcpAdapter.Close()
+
+	rtuFactory, ok := factories[source.ModbusRTUKind]
+	if !ok {
+		t.Fatalf("edge-control source registry no longer includes %q", source.ModbusRTUKind)
+	}
+	rtuAdapter, err := rtuFactory()
+	if err != nil {
+		t.Fatalf("create %q adapter: %v", source.ModbusRTUKind, err)
+	}
+	if _, ok := rtuAdapter.(*source.ModbusSerialAdapter); !ok {
+		t.Fatalf("%q resolved to %T, want *source.ModbusSerialAdapter", source.ModbusRTUKind, rtuAdapter)
+	}
+	defer rtuAdapter.Close()
+}
+
 func TestEdgeControlExecutesThroughLocalSourceManagerPath(t *testing.T) {
 	cases := []struct {
 		name          string
