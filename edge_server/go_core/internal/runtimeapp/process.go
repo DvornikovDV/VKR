@@ -40,6 +40,9 @@ func productionSourceFactories() source.FactoryRegistry {
 		source.ModbusRTUKind: func() (source.Adapter, error) {
 			return source.NewModbusSerialAdapter(), nil
 		},
+		source.ModbusTCPKind: func() (source.Adapter, error) {
+			return source.NewModbusTCPAdapter(), nil
+		},
 	}
 }
 
