@@ -1,5 +1,6 @@
 node_modules/
 doc/
+AGENTS.md
 *.md
 *.env
 !README.md

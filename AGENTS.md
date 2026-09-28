@@ -19,6 +19,17 @@ These instructions apply to the whole repository. More specific `AGENTS.md` file
 - Documentation files must be written in English unless the user explicitly requests otherwise.
 - Code, identifiers, and code comments must be written in English.
 
+## Prompt Writing
+
+When writing a prompt, task brief, or handoff for a skill, agent, or another conversation:
+
+- State the requested outcome and deliverable clearly.
+- Include context that can affect the result; prefer references to relevant repository files over repeating their contents, and ensure the recipient can access those references.
+- State scope, hard constraints, relevant invariants, unresolved decisions or assumptions, and observable success criteria when they matter to the task.
+- Keep the prompt concise without omitting facts needed for a reliable result. Use headings, examples, and other structure only when they improve clarity or match the user's requested format; do not impose a universal template or separators.
+- Do not repeat workflow instructions already owned by the invoked skill or agent. Supply task-specific input, and include workflow details only when the recipient will not otherwise have them.
+- Ask for observable outcomes and supporting evidence, not hidden reasoning.
+
 ## Non-Negotiable Rules
 
 1. Keep module boundaries strict. Reuse code across modules only through an API or a package.
