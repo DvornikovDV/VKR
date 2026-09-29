@@ -39,8 +39,12 @@ When writing a prompt, task brief, or handoff for a skill, agent, or another con
 4. If a file is not yet open, locate it in the repository and read it before changing behavior that depends on it.
 5. Do not put AI-maintenance notes, `.gitignore` details, or local machine notes into README files.
 6. Do not read `Note.md` files.
-7. Use Windows-compatible shell commands only.
+7. Use Windows-compatible shell commands only. PowerShell does not support `&&`; use `cmd /c "cmd1 & cmd2"` for chaining.
 8. If a `SKILL.md`, script, or repo instruction provides an exact command to run, execute it as written unless there is a clear safety issue.
+9. Never set `BypassSandbox: true` for local dev/test commands (like `npm run test` or `git status`) on the first try. Escalate only if Standard Sandbox Mode explicitly blocks execution.
+10. Strictly use native tools (`grep_search`, `view_file`, `list_dir`) for filesystem operations. Do not run `grep`, `findstr`, `cat`, or `ls` via the terminal.
+11. Always run `view_file` immediately before `replace_file_content` to guarantee correct text targeting and line numbers.
+12. Unit tests must be fully isolated. When testing Mongoose services, never connect to a real DB; use `vi.mock()` with a factory that implements `Object.assign` for proper model instantiation.
 
 ## Working Style
 

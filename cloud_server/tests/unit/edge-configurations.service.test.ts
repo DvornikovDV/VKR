@@ -29,6 +29,7 @@ describe('Edge Configurations Service', () => {
     it('allocates a new revision for the first submission', async () => {
         vi.mocked(EdgeConfiguration.findOne)
             .mockResolvedValueOnce(null)
+            .mockResolvedValueOnce(null)
             .mockReturnValueOnce({
                 sort: vi.fn().mockReturnValue({
                     select: vi.fn().mockResolvedValue(null)
@@ -70,6 +71,29 @@ describe('Edge Configurations Service', () => {
                 'fingerprint2'
             )
         ).rejects.toThrow(/Idempotency key reused with a different payload/);
+    });
+
+    it('rejects concurrent updates for the same edge with different idempotency key', async () => {
+        // First findOne (idempotency key check) returns null
+        vi.mocked(EdgeConfiguration.findOne).mockResolvedValueOnce(null);
+        
+        // Second findOne (pending operations check) returns an active operation
+        const pendingConfig = {
+            _id: new mongoose.Types.ObjectId(),
+            edgeId: edgeId,
+            lifecycleState: 'validating'
+        };
+        vi.mocked(EdgeConfiguration.findOne).mockResolvedValueOnce(pendingConfig as any);
+
+        await expect(
+            edgeConfigurationsService.allocateOperation(
+                edgeId,
+                userId,
+                'idempotency_concurrent',
+                'payload_concurrent',
+                'fingerprint_concurrent'
+            )
+        ).rejects.toThrow(/Concurrent operation already in progress for this edge/);
     });
 
     it('returns the existing operation for idempotent replay', async () => {

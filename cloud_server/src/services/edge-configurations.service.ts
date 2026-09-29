@@ -35,6 +35,14 @@ export class EdgeConfigurationsService {
             return existing;
         }
 
+        const pending = await EdgeConfiguration.findOne({
+            edgeId,
+            lifecycleState: { $in: ['validating', 'stored', 'staging', 'staged_for_restart'] }
+        });
+        if (pending) {
+            throw new EdgeConfigurationConflictError('Concurrent operation already in progress for this edge');
+        }
+
         const maxConfig = await EdgeConfiguration.findOne({ edgeId }).sort({ revision: -1 }).select('revision');
         let nextRevision = maxConfig ? maxConfig.revision + 1 : 1;
 
