@@ -32,6 +32,8 @@ type WebSocketTransport struct {
 	conn             *websocket.Conn
 	onEdgeDisconnect func(any)
 	onExecuteCommand func(any)
+	onConfigValidate func(any)
+	onConfigStage    func(any)
 	onConnect        func() error
 	onConnectError   func(error)
 	onDisconnect     func(string)
@@ -160,6 +162,18 @@ func (t *WebSocketTransport) OnExecuteCommand(handler func(any)) {
 	t.onExecuteCommand = handler
 }
 
+func (t *WebSocketTransport) OnConfigValidate(handler func(any)) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.onConfigValidate = handler
+}
+
+func (t *WebSocketTransport) OnConfigStage(handler func(any)) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.onConfigStage = handler
+}
+
 func (t *WebSocketTransport) OnConnect(handler func() error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
@@ -286,6 +300,14 @@ func (t *WebSocketTransport) dispatchNamespaceEvent(message string) {
 		if handler := t.getOnExecuteCommand(); handler != nil {
 			handler(payload)
 		}
+	case "config_validate":
+		if handler := t.getOnConfigValidate(); handler != nil {
+			handler(payload)
+		}
+	case "config_stage":
+		if handler := t.getOnConfigStage(); handler != nil {
+			handler(payload)
+		}
 	}
 }
 
@@ -373,6 +395,18 @@ func (t *WebSocketTransport) getOnExecuteCommand() func(any) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.onExecuteCommand
+}
+
+func (t *WebSocketTransport) getOnConfigValidate() func(any) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.onConfigValidate
+}
+
+func (t *WebSocketTransport) getOnConfigStage() func(any) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.onConfigStage
 }
 
 func (t *WebSocketTransport) getOnConnect() func() error {

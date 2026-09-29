@@ -56,6 +56,20 @@ func (a *ModbusTCPAdapter) ApplyDefinition(definition Definition, sink Sink) err
 	return a.applyDefinition(definition, sink, connection, 0, true)
 }
 
+// ValidateModbusTCPDefinition checks connection and mapping fields without creating a client.
+func ValidateModbusTCPDefinition(definition Definition) error {
+	if strings.TrimSpace(definition.AdapterKind) != ModbusTCPKind {
+		return fmt.Errorf("modbus TCP adapter requires adapterKind %q", ModbusTCPKind)
+	}
+	if _, err := parseModbusTCPConnection(definition.Connection); err != nil {
+		return err
+	}
+	if _, _, err := parseModbusMappings(definition.Devices); err != nil {
+		return err
+	}
+	return nil
+}
+
 func parseModbusTCPConnection(raw map[string]any) (modbusTCPConnection, error) {
 	host, err := requiredString(raw, "host", "connection.host")
 	if err != nil {

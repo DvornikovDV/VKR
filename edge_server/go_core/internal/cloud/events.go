@@ -1,6 +1,7 @@
 package cloud
 
 import (
+	"encoding/json"
 	"errors"
 	"fmt"
 	"strings"
@@ -9,7 +10,12 @@ import (
 type EdgeEventName string
 
 const (
-	EdgeEventCapabilitiesCatalog EdgeEventName = "capabilities_catalog"
+	EdgeEventCapabilitiesCatalog  EdgeEventName = "capabilities_catalog"
+	EdgeEventConfigValidate       EdgeEventName = "config_validate"
+	EdgeEventConfigValidateResult EdgeEventName = "config_validate_result"
+	EdgeEventConfigStage          EdgeEventName = "config_stage"
+	EdgeEventConfigStageResult    EdgeEventName = "config_stage_result"
+	EdgeEventConfigApplied        EdgeEventName = "config_applied"
 )
 
 type CatalogValueType string
@@ -41,6 +47,133 @@ type EdgeCatalogCommandCapability struct {
 	Max            *float64         `json:"max,omitempty"`
 	ReportedMetric string           `json:"reportedMetric"`
 	Label          string           `json:"label"`
+}
+
+type EdgeConfigValidateRequest struct {
+	OperationID string `json:"operationId"`
+	EdgeID      string `json:"edgeId"`
+	Revision    string `json:"revision"`
+	PayloadYAML string `json:"payloadYaml"`
+}
+
+type EdgeConfigValidateResult struct {
+	OperationID string `json:"operationId"`
+	EdgeID      string `json:"edgeId"`
+	Revision    string `json:"revision"`
+	Success     bool   `json:"success"`
+	Error       string `json:"error,omitempty"`
+}
+
+type EdgeConfigStageRequest struct {
+	OperationID string `json:"operationId"`
+	EdgeID      string `json:"edgeId"`
+	Revision    string `json:"revision"`
+	PayloadYAML string `json:"payloadYaml"`
+}
+
+type EdgeConfigStageResult struct {
+	OperationID string `json:"operationId"`
+	EdgeID      string `json:"edgeId"`
+	Revision    string `json:"revision"`
+	Success     bool   `json:"success"`
+	Error       string `json:"error,omitempty"`
+}
+
+type EdgeConfigApplied struct {
+	EdgeID   string `json:"edgeId"`
+	Revision string `json:"revision"`
+}
+
+type ParseConfigRequestOutcome struct {
+	ValidateRequest *EdgeConfigValidateRequest
+	StageRequest    *EdgeConfigStageRequest
+	OperationID     string
+	ValidationError error
+	ProtocolError   error
+}
+
+func ParseConfigValidateRequest(raw any, expectedEdgeID string) ParseConfigRequestOutcome {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return ParseConfigRequestOutcome{ProtocolError: fmt.Errorf("marshal raw payload: %w", err)}
+	}
+
+	var req EdgeConfigValidateRequest
+	if err := json.Unmarshal(b, &req); err != nil {
+		return ParseConfigRequestOutcome{ProtocolError: fmt.Errorf("unmarshal config_validate: %w", err)}
+	}
+
+	req.OperationID = strings.TrimSpace(req.OperationID)
+	req.EdgeID = strings.TrimSpace(req.EdgeID)
+	req.Revision = strings.TrimSpace(req.Revision)
+
+	if req.OperationID == "" {
+		return ParseConfigRequestOutcome{ProtocolError: fmt.Errorf("operationId is required")}
+	}
+	
+	outcome := ParseConfigRequestOutcome{OperationID: req.OperationID}
+
+	if req.EdgeID == "" {
+		outcome.ValidationError = fmt.Errorf("edgeId is required")
+		return outcome
+	}
+	if req.EdgeID != expectedEdgeID {
+		outcome.ValidationError = fmt.Errorf("edgeId mismatch: expected %s, got %s", expectedEdgeID, req.EdgeID)
+		return outcome
+	}
+	if req.Revision == "" {
+		outcome.ValidationError = fmt.Errorf("revision is required")
+		return outcome
+	}
+	if req.PayloadYAML == "" {
+		outcome.ValidationError = fmt.Errorf("payloadYaml is required")
+		return outcome
+	}
+
+	outcome.ValidateRequest = &req
+	return outcome
+}
+
+func ParseConfigStageRequest(raw any, expectedEdgeID string) ParseConfigRequestOutcome {
+	b, err := json.Marshal(raw)
+	if err != nil {
+		return ParseConfigRequestOutcome{ProtocolError: fmt.Errorf("marshal raw payload: %w", err)}
+	}
+
+	var req EdgeConfigStageRequest
+	if err := json.Unmarshal(b, &req); err != nil {
+		return ParseConfigRequestOutcome{ProtocolError: fmt.Errorf("unmarshal config_stage: %w", err)}
+	}
+
+	req.OperationID = strings.TrimSpace(req.OperationID)
+	req.EdgeID = strings.TrimSpace(req.EdgeID)
+	req.Revision = strings.TrimSpace(req.Revision)
+
+	if req.OperationID == "" {
+		return ParseConfigRequestOutcome{ProtocolError: fmt.Errorf("operationId is required")}
+	}
+	
+	outcome := ParseConfigRequestOutcome{OperationID: req.OperationID}
+
+	if req.EdgeID == "" {
+		outcome.ValidationError = fmt.Errorf("edgeId is required")
+		return outcome
+	}
+	if req.EdgeID != expectedEdgeID {
+		outcome.ValidationError = fmt.Errorf("edgeId mismatch: expected %s, got %s", expectedEdgeID, req.EdgeID)
+		return outcome
+	}
+	if req.Revision == "" {
+		outcome.ValidationError = fmt.Errorf("revision is required")
+		return outcome
+	}
+	if req.PayloadYAML == "" {
+		outcome.ValidationError = fmt.Errorf("payloadYaml is required")
+		return outcome
+	}
+
+	outcome.StageRequest = &req
+	return outcome
 }
 
 type ConnectErrorCode string

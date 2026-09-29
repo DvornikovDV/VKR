@@ -15,6 +15,7 @@ import { registerCommandResultHandler } from './command';
 import { registerTelemetryHandler } from './telemetry';
 import { registerCapabilitiesCatalogHandler } from './capabilities';
 import { emitAlarmIncidentChanged, registerAlarmEventHandler } from './alarm';
+import { registerEdgeConfigurationHandlers } from './edge-configuration';
 
 export const EDGE_NAMESPACE = '/edge';
 
@@ -185,6 +186,7 @@ export function registerEdgeNamespace(io: IOServer): void {
         registerCommandResultHandler(socket, edgeId);
         registerCapabilitiesCatalogHandler(socket, edgeId);
         registerAlarmEventHandler(socket, io, edgeId);
+        registerEdgeConfigurationHandlers(socket, edgeId);
 
         socket.on('disconnect', (reason: string) => {
             untrackActiveEdgeSocket(edgeId, socket);

@@ -22,6 +22,8 @@ func (dummyTransport) OnConnect(func() error)                             {}
 func (dummyTransport) OnConnectError(func(error))                         {}
 func (dummyTransport) OnDisconnect(func(string))                          {}
 func (dummyTransport) OnExecuteCommand(func(any))                         {}
+func (dummyTransport) OnConfigValidate(func(any))                         {}
+func (dummyTransport) OnConfigStage(func(any))                            {}
 
 func TestProcessBindsCommandBridge(t *testing.T) {
 	stateDir := t.TempDir()

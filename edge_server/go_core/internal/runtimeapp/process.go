@@ -10,6 +10,7 @@ import (
 
 	"edge_server/go_core/internal/cloud"
 	"edge_server/go_core/internal/config"
+	"edge_server/go_core/internal/edgeconfig"
 	"edge_server/go_core/internal/operator"
 	"edge_server/go_core/internal/runtime"
 	"edge_server/go_core/internal/source"
@@ -147,6 +148,13 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, transport cl
 	}
 	if err := runner.BindCommandBridge(bridge); err != nil {
 		return nil, fmt.Errorf("bind runtime command bridge: %w", err)
+	}
+
+	if err := runner.BindConfigurationHandler(processConfigHandler{
+		expectedEdgeID: cfg.Runtime.EdgeID,
+		activeConfig:   cfg,
+	}); err != nil {
+		return nil, fmt.Errorf("bind runtime configuration handler: %w", err)
 	}
 
 	readingDispatcher, err := runtime.NewReadingDispatcher(sources.Readings())
@@ -373,3 +381,35 @@ func activeSourceRevision(definitions []source.Definition) (string, error) {
 	sum := sha256.Sum256(payload)
 	return hex.EncodeToString(sum[:]), nil
 }
+
+type processConfigHandler struct {
+	expectedEdgeID string
+	activeConfig   config.Config
+}
+
+func (h processConfigHandler) HandleConfigValidate(ctx context.Context, req cloud.EdgeConfigValidateRequest, client interface{ EmitConfigValidateResult(cloud.EdgeConfigValidateResult) error }) {
+	var errStr string
+	_, err := edgeconfig.ValidateCandidate([]byte(req.PayloadYAML), h.expectedEdgeID, h.activeConfig)
+	if err != nil {
+		errStr = err.Error()
+	}
+
+	_ = client.EmitConfigValidateResult(cloud.EdgeConfigValidateResult{
+		EdgeID:      req.EdgeID,
+		OperationID: req.OperationID,
+		Revision:    req.Revision,
+		Success:     errStr == "",
+		Error:       errStr,
+	})
+}
+
+func (h processConfigHandler) HandleConfigStage(ctx context.Context, req cloud.EdgeConfigStageRequest, client interface{ EmitConfigStageResult(cloud.EdgeConfigStageResult) error }) {
+	_ = client.EmitConfigStageResult(cloud.EdgeConfigStageResult{
+		EdgeID:      req.EdgeID,
+		OperationID: req.OperationID,
+		Revision:    req.Revision,
+		Success:     false,
+		Error:       "not_implemented",
+	})
+}
+

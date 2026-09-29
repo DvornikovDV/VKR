@@ -30,6 +30,8 @@ func (noopTransport) Disconnect() error                                  { retur
 func (noopTransport) Emit(string, any) error                             { return nil }
 func (noopTransport) OnEdgeDisconnect(func(any))                         {}
 func (noopTransport) OnExecuteCommand(func(any))                         {}
+func (noopTransport) OnConfigValidate(func(any))                         {}
+func (noopTransport) OnConfigStage(func(any))                            {}
 func (noopTransport) OnConnect(func() error)                             {}
 func (noopTransport) OnConnectError(func(error))                         {}
 func (noopTransport) OnDisconnect(func(string))                          {}
@@ -45,6 +47,7 @@ func (failingRuntimeStateSaver) Save(state.RuntimeState) error {
 type fakeTransport struct {
 	noopTransport
 	executeCommand func(any)
+	configValidate func(any)
 	emitted        []struct {
 		Event   string
 		Payload any
@@ -82,6 +85,16 @@ func (t *fakeTransport) OnExecuteCommand(handler func(any)) {
 func (t *fakeTransport) InjectExecuteCommand(payload any) {
 	if t.executeCommand != nil {
 		t.executeCommand(payload)
+	}
+}
+
+func (t *fakeTransport) OnConfigValidate(handler func(any)) {
+	t.configValidate = handler
+}
+
+func (t *fakeTransport) InjectConfigValidate(payload any) {
+	if t.configValidate != nil {
+		t.configValidate(payload)
 	}
 }
 
@@ -1828,4 +1841,103 @@ func assertNoEmittedEvent(t *testing.T, ch <-chan emittedEvent, event string, ti
 			return
 		}
 	}
+}
+
+func TestConfigurationValidationEventWiring(t *testing.T) {
+	stateDir := t.TempDir()
+	cfg := runtimeConfigFixture(stateDir)
+	writeCredentialFixture(t, stateDir, cfg.Runtime.EdgeID)
+
+	transport := &fakeTransport{}
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+
+	process, err := NewWithSourceFactoriesForTest(ctx, cfg, transport, mockSourceFactories())
+	if err != nil {
+		t.Fatalf("construct runtime process: %v", err)
+	}
+	defer process.Sources.ApplyDefinitions(nil)
+
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- process.Runner.Run(ctx)
+	}()
+
+	waitForRuntimeSessionState(t, process.Runner, state.SessionStateTrusted, time.Second)
+
+	validConfigYAML := `
+runtime:
+  edgeId: "` + cfg.Runtime.EdgeID + `"
+  stateDir: "` + strings.ReplaceAll(cfg.Runtime.StateDir, "\\", "\\\\") + `"
+cloud:
+  url: "` + cfg.Cloud.URL + `"
+  namespace: "` + cfg.Cloud.Namespace + `"
+  connectTimeoutMs: 5000
+  reconnect:
+    baseDelayMs: 1000
+    maxDelayMs: 5000
+sources:
+  - sourceId: "src-1"
+    adapterKind: "mock"
+    enabled: true
+    pollIntervalMs: 100
+    devices:
+      - deviceId: "dev-1"
+        metrics:
+          - metric: "temperature"
+            valueType: "number"
+`
+	transport.InjectConfigValidate(map[string]any{
+		"operationId": "op-valid",
+		"edgeId":      cfg.Runtime.EdgeID,
+		"revision":    "rev-target",
+		"payloadYaml": validConfigYAML,
+	})
+
+	invalidConfigYAML := validConfigYAML + `
+    invalid_field: true
+`
+	transport.InjectConfigValidate(map[string]any{
+		"operationId": "op-invalid",
+		"edgeId":      cfg.Runtime.EdgeID,
+		"revision":    "rev-target",
+		"payloadYaml": invalidConfigYAML,
+	})
+
+	var validResult, invalidResult *cloud.EdgeConfigValidateResult
+	deadline := time.Now().Add(time.Second)
+	for time.Now().Before(deadline) && (validResult == nil || invalidResult == nil) {
+		for _, emitted := range transport.emitted {
+			if emitted.Event == string(cloud.EdgeEventConfigValidateResult) {
+				res := emitted.Payload.(cloud.EdgeConfigValidateResult)
+				if res.OperationID == "op-valid" {
+					validResult = &res
+				}
+				if res.OperationID == "op-invalid" {
+					invalidResult = &res
+				}
+			}
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+
+	if validResult == nil {
+		t.Fatal("timeout waiting for valid config result")
+	}
+	if !validResult.Success {
+		t.Fatalf("expected valid config to succeed, got error: %s", validResult.Error)
+	}
+
+	if invalidResult == nil {
+		t.Fatal("timeout waiting for invalid config result")
+	}
+	if invalidResult.Success {
+		t.Fatal("expected invalid config to fail")
+	}
+	if invalidResult.Error == "" {
+		t.Fatal("expected invalid config to return an error message")
+	}
+
+	cancel()
+	<-runDone
 }

@@ -26,10 +26,16 @@ type Runner struct {
 	reconnect   *ReconnectPolicy
 	telemetry   *TelemetryPipeline
 	alarm       *AlarmDetector
-	bridge      *CommandBridge
-	catalog     *cloud.EdgeCapabilitiesCatalog
-	stateStore  runtimeStateSaver
-	asyncErrors chan error
+	bridge        *CommandBridge
+	configHandler ConfigurationHandler
+	catalog       *cloud.EdgeCapabilitiesCatalog
+	stateStore    runtimeStateSaver
+	asyncErrors   chan error
+}
+
+type ConfigurationHandler interface {
+	HandleConfigValidate(ctx context.Context, req cloud.EdgeConfigValidateRequest, client interface{ EmitConfigValidateResult(cloud.EdgeConfigValidateResult) error })
+	HandleConfigStage(ctx context.Context, req cloud.EdgeConfigStageRequest, client interface{ EmitConfigStageResult(cloud.EdgeConfigStageResult) error })
 }
 
 func New() *Runner {
@@ -314,6 +320,29 @@ func (r *Runner) CurrentCommandBridge() *CommandBridge {
 	return r.bridge
 }
 
+func (r *Runner) BindConfigurationHandler(handler ConfigurationHandler) error {
+	if handler == nil {
+		return errors.New("configuration handler is required")
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	if r.configHandler != nil {
+		return errors.New("runtime configuration handler is already bound")
+	}
+
+	r.configHandler = handler
+	return nil
+}
+
+func (r *Runner) CurrentConfigurationHandler() ConfigurationHandler {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	return r.configHandler
+}
+
 func (r *Runner) persistRuntimeState() error {
 	r.persistMu.Lock()
 	defer r.persistMu.Unlock()
@@ -545,6 +574,48 @@ func (r *Runner) Run(ctx context.Context) error {
 				currentClient := client
 				client.OnExecuteCommand(func(payload any) {
 					bridge.HandleExecuteCommand(ctx, payload, currentClient)
+				})
+			}
+
+			if handler := r.CurrentConfigurationHandler(); handler != nil {
+				currentClient := client
+				client.OnConfigValidate(func(payload any) {
+					outcome := cloud.ParseConfigValidateRequest(payload, auth.EdgeID)
+					if outcome.ProtocolError != nil {
+						r.reportAsyncError(fmt.Errorf("configuration validate protocol error: %w", outcome.ProtocolError))
+						return
+					}
+					if outcome.ValidationError != nil {
+						if outcome.OperationID != "" {
+							_ = currentClient.EmitConfigValidateResult(cloud.EdgeConfigValidateResult{
+								OperationID: outcome.OperationID,
+								EdgeID:      auth.EdgeID,
+								Success:     false,
+								Error:       outcome.ValidationError.Error(),
+							})
+						}
+						return
+					}
+					handler.HandleConfigValidate(ctx, *outcome.ValidateRequest, currentClient)
+				})
+				client.OnConfigStage(func(payload any) {
+					outcome := cloud.ParseConfigStageRequest(payload, auth.EdgeID)
+					if outcome.ProtocolError != nil {
+						r.reportAsyncError(fmt.Errorf("configuration stage protocol error: %w", outcome.ProtocolError))
+						return
+					}
+					if outcome.ValidationError != nil {
+						if outcome.OperationID != "" {
+							_ = currentClient.EmitConfigStageResult(cloud.EdgeConfigStageResult{
+								OperationID: outcome.OperationID,
+								EdgeID:      auth.EdgeID,
+								Success:     false,
+								Error:       outcome.ValidationError.Error(),
+							})
+						}
+						return
+					}
+					handler.HandleConfigStage(ctx, *outcome.StageRequest, currentClient)
 				})
 			}
 		}

@@ -58,6 +58,10 @@ func (t *inMemoryTransport) OnExecuteCommand(handler func(any)) {
 	t.executeCommand = handler
 }
 
+func (t *inMemoryTransport) OnConfigValidate(handler func(any)) {}
+
+func (t *inMemoryTransport) OnConfigStage(handler func(any)) {}
+
 func (t *inMemoryTransport) InjectExecuteCommand(payload any) {
 	if t.executeCommand != nil {
 		t.executeCommand(payload)

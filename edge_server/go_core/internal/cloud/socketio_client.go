@@ -127,8 +127,28 @@ func (c *SocketIOClient) OnExecuteCommand(handler func(any)) {
 	c.transport.OnExecuteCommand(handler)
 }
 
+func (c *SocketIOClient) OnConfigValidate(handler func(any)) {
+	c.transport.OnConfigValidate(handler)
+}
+
+func (c *SocketIOClient) OnConfigStage(handler func(any)) {
+	c.transport.OnConfigStage(handler)
+}
+
 func (c *SocketIOClient) EmitCommandResult(payload any) error {
 	return c.transport.Emit("command_result", payload)
+}
+
+func (c *SocketIOClient) EmitConfigValidateResult(result EdgeConfigValidateResult) error {
+	return c.transport.Emit(string(EdgeEventConfigValidateResult), result)
+}
+
+func (c *SocketIOClient) EmitConfigStageResult(result EdgeConfigStageResult) error {
+	return c.transport.Emit(string(EdgeEventConfigStageResult), result)
+}
+
+func (c *SocketIOClient) EmitConfigApplied(applied EdgeConfigApplied) error {
+	return c.transport.Emit(string(EdgeEventConfigApplied), applied)
 }
 
 func (c *SocketIOClient) setPendingEdgeDisconnect(event EdgeDisconnect) {

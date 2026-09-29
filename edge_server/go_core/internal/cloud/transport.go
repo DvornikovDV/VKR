@@ -40,6 +40,8 @@ type Transport interface {
 
 	OnEdgeDisconnect(handler func(any))
 	OnExecuteCommand(handler func(any))
+	OnConfigValidate(handler func(any))
+	OnConfigStage(handler func(any))
 	OnConnect(handler func() error)
 	OnConnectError(handler func(error))
 	// OnDisconnect receives ordinary Socket.IO disconnect reasons (e.g. transport close).

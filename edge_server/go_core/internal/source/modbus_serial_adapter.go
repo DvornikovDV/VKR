@@ -173,3 +173,17 @@ func (a *ModbusSerialAdapter) ApplyDefinition(definition Definition, sink Sink) 
 	}
 	return a.applyDefinition(definition, sink, connection, connection.settleDelay, false)
 }
+
+// ValidateModbusRTUDefinition checks connection and mapping fields without creating a client.
+func ValidateModbusRTUDefinition(definition Definition) error {
+	if strings.TrimSpace(definition.AdapterKind) != ModbusRTUKind {
+		return fmt.Errorf("modbus serial adapter requires adapterKind %q", ModbusRTUKind)
+	}
+	if _, err := parseModbusSerialConnection(definition.Connection); err != nil {
+		return err
+	}
+	if _, _, err := parseModbusMappings(definition.Devices); err != nil {
+		return err
+	}
+	return nil
+}
