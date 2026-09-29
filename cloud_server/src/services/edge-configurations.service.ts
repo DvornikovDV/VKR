@@ -130,6 +130,18 @@ export class EdgeConfigurationsService {
             lifecycleState: { $in: ['stored', 'staging', 'staged_for_restart', 'applied'] }
         }).sort({ revision: -1 });
     }
+
+    async markRevisionApplied(edgeId: string | Types.ObjectId, revision: number): Promise<void> {
+        const latest = await EdgeConfiguration.findOne({ edgeId }).sort({ revision: -1 });
+        if (!latest) return;
+        
+        if (latest.revision === revision) {
+            if (['stored', 'staging', 'staged_for_restart'].includes(latest.lifecycleState)) {
+                latest.lifecycleState = 'applied';
+                await latest.save();
+            }
+        }
+    }
 }
 
 export const edgeConfigurationsService = new EdgeConfigurationsService();

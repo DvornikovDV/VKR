@@ -154,4 +154,21 @@ describe('Edge Configurations Service', () => {
         expect(operation).not.toBeNull();
         expect(operation!.lifecycleState).toBe('validating');
     });
+
+    it('advances cloud state to applied only for matching latest revision', async () => {
+        const mockConfig = {
+            _id: new mongoose.Types.ObjectId(),
+            revision: 5,
+            lifecycleState: 'staged_for_restart',
+            save: vi.fn().mockResolvedValue(true)
+        };
+        vi.mocked(EdgeConfiguration.findOne).mockReturnValue({
+            sort: vi.fn().mockResolvedValue(mockConfig)
+        } as any);
+
+        await edgeConfigurationsService.markRevisionApplied(edgeId, 5);
+
+        expect(mockConfig.lifecycleState).toBe('applied');
+        expect(mockConfig.save).toHaveBeenCalled();
+    });
 });

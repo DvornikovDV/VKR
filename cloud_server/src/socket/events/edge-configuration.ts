@@ -153,7 +153,34 @@ export function registerEdgeConfigurationHandlers(socket: Socket, edgeId: string
             return;
         }
 
-        // T017: Advance Cloud state to applied
         console.log(`[config] Received config_applied for revision ${result.revision}`);
+        const revNumber = parseInt(result.revision, 10);
+        if (!isNaN(revNumber)) {
+            edgeConfigurationsService.markRevisionApplied(edgeId, revNumber)
+                .catch(err => console.error(`[config] Failed to mark revision applied:`, err));
+        }
     });
 }
+
+export function resumePendingConfigurations(socket: Socket, edgeId: string): void {
+    edgeConfigurationsService.getPendingOperations(edgeId).then(operations => {
+        for (const op of operations) {
+            if (op.lifecycleState === 'stored' || op.lifecycleState === 'staging') {
+                console.log(`[config] Resuming staging for op ${op._id}, revision ${op.revision}`);
+                socket.emit('config_stage_request', {
+                    operationId: op._id.toString(),
+                    edgeId: op.edgeId.toString(),
+                    revision: op.revision.toString(),
+                    payload: op.payload
+                });
+                
+                edgeConfigurationsService.updateOperationState(op._id, ['stored', 'staging'], 'staging').catch(err => {
+                    console.error(`[config] Failed to update state to staging on resume:`, err);
+                });
+            }
+        }
+    }).catch(err => {
+        console.error(`[config] Failed to fetch pending operations for resume:`, err);
+    });
+}
+
