@@ -10,6 +10,7 @@ import (
 
 	"edge_server/go_core/internal/cloud"
 	"edge_server/go_core/internal/config"
+	"edge_server/go_core/internal/configurationstore"
 	"edge_server/go_core/internal/edgeconfig"
 	"edge_server/go_core/internal/operator"
 	"edge_server/go_core/internal/runtime"
@@ -28,12 +29,12 @@ type Process struct {
 	sourceConfigRevision string
 }
 
-func New(ctx context.Context, cfg config.Config, transport cloud.Transport) (*Process, error) {
-	return newWithSourceFactories(ctx, cfg, transport, productionSourceFactories())
+func New(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport) (*Process, error) {
+	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, productionSourceFactories())
 }
 
-func NewWithSourceFactoriesForTest(ctx context.Context, cfg config.Config, transport cloud.Transport, factories source.FactoryRegistry, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
-	return newWithSourceFactories(ctx, cfg, transport, factories, bridgeOpts...)
+func NewWithSourceFactoriesForTest(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
+	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, factories, bridgeOpts...)
 }
 
 func productionSourceFactories() source.FactoryRegistry {
@@ -47,7 +48,7 @@ func productionSourceFactories() source.FactoryRegistry {
 	}
 }
 
-func newWithSourceFactories(ctx context.Context, cfg config.Config, transport cloud.Transport, factories source.FactoryRegistry, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
+func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("runtime app context is required")
 	}
@@ -153,9 +154,11 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, transport cl
 	if err := runner.BindConfigurationHandler(processConfigHandler{
 		expectedEdgeID: cfg.Runtime.EdgeID,
 		activeConfig:   cfg,
+		configPath:     configPath,
 	}); err != nil {
 		return nil, fmt.Errorf("bind runtime configuration handler: %w", err)
 	}
+	runner.BindAppliedConfigRevision(configRevision)
 
 	readingDispatcher, err := runtime.NewReadingDispatcher(sources.Readings())
 	if err != nil {
@@ -385,6 +388,7 @@ func activeSourceRevision(definitions []source.Definition) (string, error) {
 type processConfigHandler struct {
 	expectedEdgeID string
 	activeConfig   config.Config
+	configPath     string
 }
 
 func (h processConfigHandler) HandleConfigValidate(ctx context.Context, req cloud.EdgeConfigValidateRequest, client interface{ EmitConfigValidateResult(cloud.EdgeConfigValidateResult) error }) {
@@ -404,12 +408,35 @@ func (h processConfigHandler) HandleConfigValidate(ctx context.Context, req clou
 }
 
 func (h processConfigHandler) HandleConfigStage(ctx context.Context, req cloud.EdgeConfigStageRequest, client interface{ EmitConfigStageResult(cloud.EdgeConfigStageResult) error }) {
+	store, err := configurationstore.NewStore(h.configPath)
+	if err != nil {
+		_ = client.EmitConfigStageResult(cloud.EdgeConfigStageResult{
+			EdgeID:      req.EdgeID,
+			OperationID: req.OperationID,
+			Revision:    req.Revision,
+			Success:     false,
+			Error:       fmt.Sprintf("initialize config store: %v", err),
+		})
+		return
+	}
+
+	_, err = store.StageRemote([]byte(req.PayloadYAML), h.expectedEdgeID, h.activeConfig, req.Revision)
+	if err != nil {
+		_ = client.EmitConfigStageResult(cloud.EdgeConfigStageResult{
+			EdgeID:      req.EdgeID,
+			OperationID: req.OperationID,
+			Revision:    req.Revision,
+			Success:     false,
+			Error:       err.Error(),
+		})
+		return
+	}
+
 	_ = client.EmitConfigStageResult(cloud.EdgeConfigStageResult{
 		EdgeID:      req.EdgeID,
 		OperationID: req.OperationID,
 		Revision:    req.Revision,
-		Success:     false,
-		Error:       "not_implemented",
+		Success:     true,
 	})
 }
 

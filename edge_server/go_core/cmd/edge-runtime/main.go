@@ -13,6 +13,7 @@ import (
 	"edge_server/go_core/internal/cliinput"
 	"edge_server/go_core/internal/cloud"
 	"edge_server/go_core/internal/config"
+	"edge_server/go_core/internal/edgeconfig"
 	"edge_server/go_core/internal/runtimeapp"
 )
 
@@ -34,11 +35,18 @@ func main() {
 		return
 	}
 
-	cfg, err := config.LoadFromFile(configPath)
+	raw, err := os.ReadFile(configPath)
 	if err != nil {
-		exitWithError(interactive, "edge runtime config load failed: %v", err)
+		exitWithError(interactive, "edge runtime config read failed: %v", err)
 		return
 	}
+
+	validated, err := edgeconfig.ValidateConfig(raw)
+	if err != nil {
+		exitWithError(interactive, "edge runtime config validation failed: %v", err)
+		return
+	}
+	cfg := validated.Config
 
 	transport, err := cloud.NewWebSocketTransport(buildWebSocketTransportConfig(cfg))
 	if err != nil {
@@ -49,7 +57,7 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	process, err := runtimeapp.New(ctx, cfg, transport)
+	process, err := runtimeapp.New(ctx, cfg, configPath, validated.Revision, transport)
 	if err != nil {
 		exitWithError(interactive, "edge runtime app setup failed: %v", err)
 		return

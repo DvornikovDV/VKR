@@ -200,7 +200,7 @@ func TestNewInitializesRuntimeStateAndStatusFiles(t *testing.T) {
 	cfg := runtimeConfigFixture(stateDir)
 	writeCredentialFixture(t, stateDir, cfg.Runtime.EdgeID)
 
-	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, noopTransport{}, mockSourceFactories())
+	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestNewRejectsCredentialPathBoundaryViolation(t *testing.T) {
 	}
 
 	cfg := runtimeConfigFixture(stateDir)
-	_, err := New(context.Background(), cfg, noopTransport{})
+	_, err := New(context.Background(), cfg, "", "", noopTransport{})
 	if err == nil {
 		t.Fatal("expected startup to reject invalid credential path boundary")
 	}
@@ -235,7 +235,7 @@ func TestReloadInstalledCredentialRequiresReplacementAfterSupersession(t *testin
 	cfg := runtimeConfigFixture(stateDir)
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v1", 3, "register")
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, noopTransport{}, mockSourceFactories())
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -283,7 +283,7 @@ func TestNewRejectsOldCredentialAfterSupersededRuntimeState(t *testing.T) {
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v1", 3, "register")
 	writeSupersededRuntimeStateFixture(t, stateDir, cfg.Runtime.EdgeID, 3)
 
-	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, noopTransport{}, mockSourceFactories())
+	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err == nil {
 		t.Fatal("expected startup to reject old credential after superseded runtime-state")
 	}
@@ -309,7 +309,7 @@ func TestNewAcceptsReplacedCredentialAfterSupersededRuntimeState(t *testing.T) {
 	writeSupersededRuntimeStateFixture(t, stateDir, cfg.Runtime.EdgeID, 3)
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v2", 4, "rotate")
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, noopTransport{}, mockSourceFactories())
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("expected startup with replaced credential to succeed: %v", err)
 	}
@@ -332,7 +332,7 @@ func TestNewRejectsOldCredentialAfterBlockedRuntimeState(t *testing.T) {
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v1", 3, "register")
 	writeBlockedRuntimeStateFixture(t, stateDir, cfg.Runtime.EdgeID, 3)
 
-	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, noopTransport{}, mockSourceFactories())
+	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err == nil {
 		t.Fatal("expected startup to reject old credential after blocked runtime-state")
 	}
@@ -347,7 +347,7 @@ func TestNewAcceptsFreshCredentialAfterBlockedRuntimeState(t *testing.T) {
 	writeBlockedRuntimeStateFixture(t, stateDir, cfg.Runtime.EdgeID, 3)
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v2", 4, "unblock")
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, noopTransport{}, mockSourceFactories())
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("expected startup with fresh unblock credential to succeed: %v", err)
 	}
@@ -422,7 +422,7 @@ func TestNewConsumesCredentialInstalledByEdgeCredentialCommand(t *testing.T) {
 		}
 	}
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, noopTransport{}, mockSourceFactories())
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("runtime startup must consume command-installed credential: %v", err)
 	}
@@ -443,7 +443,7 @@ func TestRuntimeTrustLossUpdatesOperatorStatus(t *testing.T) {
 	cfg := runtimeConfigFixture(stateDir)
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v1", 3, "register")
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, noopTransport{}, mockSourceFactories())
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -540,7 +540,7 @@ func TestRuntimeStatusPersistsDegradedOrFailedSourceWithoutCloudLifecycleChange(
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			process, err := NewWithSourceFactoriesForTest(ctx, cfg, noopTransport{}, mockSourceFactories())
+			process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", noopTransport{}, mockSourceFactories())
 			if err != nil {
 				t.Fatalf("construct runtime process: %v", err)
 			}
@@ -587,7 +587,7 @@ func TestRuntimeStatusReturnsToHealthyAfterAcceptedSourceReadingWithoutCloudLife
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	process, err := NewWithSourceFactoriesForTest(ctx, cfg, noopTransport{}, mockSourceFactories())
+	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -647,7 +647,7 @@ func TestRuntimeStatusPersistenceFailureDoesNotBlockReadingDispatch(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	process, err := NewWithSourceFactoriesForTest(ctx, cfg, noopTransport{}, mockSourceFactories())
+	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -783,7 +783,7 @@ func TestProcessKeepsReadingDispatchActiveDuringStartupCloudRetry(t *testing.T) 
 	processCtx, processCancel := context.WithCancel(context.Background())
 	defer processCancel()
 
-	process, err := NewWithSourceFactoriesForTest(processCtx, cfg, transport, factories)
+	process, err := NewWithSourceFactoriesForTest(processCtx, cfg, "", "", transport, factories)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -1261,7 +1261,7 @@ func TestExecuteCommandHappyPath_EmitsConfirmedResult(t *testing.T) {
 	adapter, factories := newCommandCapableSetup()
 	transport := newSignalingTransport()
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, transport, factories)
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", transport, factories)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -1407,6 +1407,8 @@ func TestExecuteCommand_TimeoutAndDuplicateSuppression(t *testing.T) {
 	process, err := NewWithSourceFactoriesForTest(
 		context.Background(),
 		cfg,
+		"",
+		"",
 		transport,
 		factories,
 		runtime.WithCommandBridgeTimeout(shortTimeout),
@@ -1499,6 +1501,8 @@ func TestExecuteCommand_MismatchedEdgeIDEmitFailed(t *testing.T) {
 	process, err := NewWithSourceFactoriesForTest(
 		context.Background(),
 		cfg,
+		"",
+		"",
 		transport,
 		factories,
 	)
@@ -1573,7 +1577,7 @@ func TestRuntimeStartup_EmitsCapabilitiesCatalogAfterConnect(t *testing.T) {
 	_, factories := newCommandCapableSetup()
 	transport := newSignalingTransport()
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, transport, factories)
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", transport, factories)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -1669,7 +1673,7 @@ func TestProcessWiresConfiguredAlarmsThroughTrustedRuntimePath(t *testing.T) {
 	}
 
 	transport := newSignalingTransport()
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, transport, mockSourceFactories())
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", transport, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -1760,7 +1764,7 @@ func TestProcessWithoutAlarmsKeepsNoOpAlarmPath(t *testing.T) {
 	cfg := runtimeConfigFixture(stateDir)
 	writeCredentialFixture(t, stateDir, cfg.Runtime.EdgeID)
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, noopTransport{}, mockSourceFactories())
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("construct runtime process without alarms: %v", err)
 	}
@@ -1852,7 +1856,7 @@ func TestConfigurationValidationEventWiring(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	process, err := NewWithSourceFactoriesForTest(ctx, cfg, transport, mockSourceFactories())
+	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", transport, mockSourceFactories())
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -1941,3 +1945,48 @@ sources:
 	cancel()
 	<-runDone
 }
+
+func TestProcessRunEmitsConfigApplied(t *testing.T) {
+	stateDir := t.TempDir()
+	cfg := runtimeConfigFixture(stateDir)
+	writeCredentialFixture(t, stateDir, cfg.Runtime.EdgeID)
+	transport := &fakeTransport{}
+	factories := mockSourceFactories()
+
+	ctx, cancel := context.WithTimeout(context.Background(), 2*time.Second)
+	defer cancel()
+
+	configRev := "rev-12345"
+	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", configRev, transport, factories)
+	if err != nil {
+		t.Fatalf("new process: %v", err)
+	}
+
+	runDone := make(chan struct{})
+	go func() {
+		_ = process.Runner.Run(ctx)
+		close(runDone)
+	}()
+
+	time.Sleep(50 * time.Millisecond)
+
+	found := false
+	for _, e := range transport.emitted {
+		if e.Event == string(cloud.EdgeEventConfigApplied) {
+			found = true
+			if payload, ok := e.Payload.(cloud.EdgeConfigApplied); ok {
+				if payload.Revision != configRev {
+					t.Fatalf("expected revision %s, got %s", configRev, payload.Revision)
+				}
+			}
+			break
+		}
+	}
+	if !found {
+		t.Fatal("expected edge_config.applied to be emitted on connect")
+	}
+
+	cancel()
+	<-runDone
+}
+

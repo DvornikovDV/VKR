@@ -29,8 +29,9 @@ type Runner struct {
 	bridge        *CommandBridge
 	configHandler ConfigurationHandler
 	catalog       *cloud.EdgeCapabilitiesCatalog
-	stateStore    runtimeStateSaver
-	asyncErrors   chan error
+	stateStore            runtimeStateSaver
+	asyncErrors           chan error
+	appliedConfigRevision string
 }
 
 type ConfigurationHandler interface {
@@ -334,6 +335,18 @@ func (r *Runner) BindConfigurationHandler(handler ConfigurationHandler) error {
 
 	r.configHandler = handler
 	return nil
+}
+
+func (r *Runner) BindAppliedConfigRevision(revision string) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.appliedConfigRevision = strings.TrimSpace(revision)
+}
+
+func (r *Runner) CurrentAppliedConfigRevision() string {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+	return r.appliedConfigRevision
 }
 
 func (r *Runner) CurrentConfigurationHandler() ConfigurationHandler {
@@ -658,6 +671,15 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 		if err := sessionFlow.HandleSuccessfulConnect(auth); err != nil {
 			return fmt.Errorf("promote runtime session after connect: %w", err)
+		}
+
+		if rev := r.CurrentAppliedConfigRevision(); rev != "" {
+			if err := client.EmitConfigApplied(cloud.EdgeConfigApplied{
+				EdgeID:   auth.EdgeID,
+				Revision: rev,
+			}); err != nil {
+				return fmt.Errorf("emit applied configuration revision: %w", err)
+			}
 		}
 
 		for {
