@@ -19,6 +19,7 @@ const server = http.createServer(app);
 app.use(cors({ origin: ENV.CORS_ORIGINS, credentials: true }));
 app.use(express.json({ limit: ENV.REQUEST_BODY_LIMIT }));
 app.use(express.urlencoded({ extended: true, limit: ENV.REQUEST_BODY_LIMIT }));
+app.use(express.text({ type: ['text/plain', 'text/yaml', 'application/yaml'], limit: ENV.REQUEST_BODY_LIMIT }));
 
 // ── Socket.IO ─────────────────────────────────────────────────────────────
 initSocketIO(server);

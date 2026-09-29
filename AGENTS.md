@@ -1,4 +1,4 @@
-﻿# AGENTS.md - Repository Rules for VKR SCADA Monorepo
+# AGENTS.md - Repository Rules for VKR SCADA Monorepo
 
 ## Scope
 
@@ -27,7 +27,8 @@ When writing a prompt, task brief, or handoff for a skill, agent, or another con
 - Include context that can affect the result; prefer references to relevant repository files over repeating their contents, and ensure the recipient can access those references.
 - State scope, hard constraints, relevant invariants, unresolved decisions or assumptions, and observable success criteria when they matter to the task.
 - Keep the prompt concise without omitting facts needed for a reliable result. Use headings, examples, and other structure only when they improve clarity or match the user's requested format; do not impose a universal template or separators.
-- Do not repeat workflow instructions already owned by the invoked skill or agent. Supply task-specific input, and include workflow details only when the recipient will not otherwise have them.
+- **Do not repeat general instructions, workflow rules, or constraints that are already owned by the invoked skill (in its SKILL.md). Rely on the skill's own documentation for its internal behavior.**
+- **Do supply specific, concrete task inputs (e.g., exact file paths, specific task IDs, known blockers, or unique edge-cases) that the skill needs as context to execute this particular invocation effectively.**
 - Ask for observable outcomes and supporting evidence, not hidden reasoning.
 
 ## Non-Negotiable Rules

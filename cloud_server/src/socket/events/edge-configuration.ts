@@ -81,6 +81,8 @@ function parseConfigApplied(payload: any, edgeId: string): EdgeConfigApplied | n
     };
 }
 
+import { edgeConfigurationsService } from '../../services/edge-configurations.service';
+
 export function registerEdgeConfigurationHandlers(socket: Socket, edgeId: string): void {
     socket.on('config_validate_result', (payload: any) => {
         if (!isTrustedEdgeSocket(socket, edgeId)) {
@@ -94,8 +96,25 @@ export function registerEdgeConfigurationHandlers(socket: Socket, edgeId: string
             return;
         }
 
-        // T013: Orchestrate with edge-configurations.service.ts
         console.log(`[config] Received validate result for op ${result.operationId}, success: ${result.success}`);
+        
+        edgeConfigurationsService.updateOperationState(
+            result.operationId,
+            ['validating'],
+            result.success ? 'stored' : 'validation_failed',
+            result.error
+        ).then(config => {
+            if (result.success) {
+                socket.emit('config_stage_request', {
+                    operationId: config._id.toString(),
+                    edgeId: config.edgeId.toString(),
+                    revision: config.revision.toString(),
+                    payload: config.payload
+                });
+            }
+        }).catch(err => {
+            console.error(`[config] Failed to handle validate result for op ${result.operationId}:`, err);
+        });
     });
 
     socket.on('config_stage_result', (payload: any) => {
@@ -110,8 +129,16 @@ export function registerEdgeConfigurationHandlers(socket: Socket, edgeId: string
             return;
         }
 
-        // T013: Orchestrate with edge-configurations.service.ts
         console.log(`[config] Received stage result for op ${result.operationId}, success: ${result.success}`);
+        
+        edgeConfigurationsService.updateOperationState(
+            result.operationId,
+            ['stored', 'staging', 'staged_for_restart'],
+            result.success ? 'staged_for_restart' : 'delivery_failed',
+            result.error
+        ).catch(err => {
+            console.error(`[config] Failed to handle stage result for op ${result.operationId}:`, err);
+        });
     });
 
     socket.on('config_applied', (payload: any) => {

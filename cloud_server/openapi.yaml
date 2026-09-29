@@ -219,6 +219,103 @@ paths:
         '403':
           description: Forbidden
 
+  /api/admin/edge-servers/{edgeId}/config:
+    put:
+      operationId: submitEdgeConfiguration
+      summary: Submit a new configuration payload for a specific Edge Server (Admin only)
+      description: >
+        Submits a YAML configuration for validation and staging. The request is idempotent
+        per `Idempotency-Key` and `edgeId`. The payload must be plain text YAML. Returns
+        `200 OK` or `400 Bad Request` if terminal within the bounded wait time, or `202 Accepted`
+        if pending Edge staging.
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: edgeId
+          in: path
+          required: true
+          schema:
+            type: string
+          description: MongoDB ObjectId of the target Edge Server
+        - name: Idempotency-Key
+          in: header
+          required: true
+          schema:
+            type: string
+          description: Unique key for idempotent retry
+      requestBody:
+        required: true
+        content:
+          text/plain:
+            schema:
+              type: string
+          text/yaml:
+            schema:
+              type: string
+          application/yaml:
+            schema:
+              type: string
+      responses:
+        '200':
+          description: Configuration successfully applied or terminal success
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdgeConfigurationStatusResponse'
+        '202':
+          description: Configuration accepted and currently pending validation or staging
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdgeConfigurationStatusResponse'
+        '400':
+          description: Invalid request or terminal validation failure
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdgeConfigurationStatusResponse'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Forbidden
+        '404':
+          description: Edge Server not found
+        '409':
+          description: Conflict due to idempotency key reused with different payload
+        '503':
+          description: Edge Server is not connected
+
+  /api/admin/edge-servers/{edgeId}/config/operations/{operationId}:
+    get:
+      operationId: getEdgeConfigurationOperation
+      summary: Get the status of a submitted configuration operation (Admin only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: edgeId
+          in: path
+          required: true
+          schema:
+            type: string
+        - name: operationId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Current operation status
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdgeConfigurationStatusResponse'
+        '401':
+          description: Unauthorized
+        '403':
+          description: Forbidden
+        '404':
+          description: Operation or Edge Server not found
+
   /api/telemetry/historic:
     get:
       operationId: getHistoricTelemetry
@@ -2182,6 +2279,30 @@ components:
           example: success
         data:
           $ref: '#/components/schemas/DiagramBindingProfile'
+
+    EdgeConfigurationStatusResponse:
+      type: object
+      properties:
+        operationId:
+          type: string
+        edgeId:
+          type: string
+        revision:
+          type: integer
+        status:
+          type: string
+          enum: [validating, validation_failed, stored, staging, staged_for_restart, applied, delivery_failed, timeout]
+        errorMetadata:
+          type: object
+          nullable: true
+          properties:
+            message:
+              type: string
+            code:
+              type: string
+            details:
+              type: object
+              additionalProperties: true
 
   securitySchemes:
     bearerAuth:

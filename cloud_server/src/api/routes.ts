@@ -58,6 +58,21 @@ apiRouter.post(
 apiRouter.get('/edge-servers/:edgeId/catalog', authMiddleware, requireRole('USER'), EdgeServersController.getEdgeServerCatalog);
 apiRouter.get('/edge-servers/:edgeId/ping', authMiddleware, requireRole('ADMIN'), EdgeServersController.pingEdgeServer);
 
+// ── Admin: Edge Server Configuration (ADMIN only) ─────────────────────────
+import { EdgeConfigurationsController } from './edge-configurations.controller';
+apiRouter.put(
+    '/admin/edge-servers/:edgeId/config',
+    authMiddleware,
+    requireRole('ADMIN'),
+    EdgeConfigurationsController.submitConfiguration,
+);
+apiRouter.get(
+    '/admin/edge-servers/:edgeId/config/operations/:operationId',
+    authMiddleware,
+    requireRole('ADMIN'),
+    EdgeConfigurationsController.getOperationStatus,
+);
+
 // Telemetry history (USER only: trusted Edge access validated inside service)
 apiRouter.get(
     '/telemetry/historic',

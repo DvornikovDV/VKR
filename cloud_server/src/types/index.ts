@@ -340,3 +340,16 @@ export interface AlarmIncidentAckResponseDto {
         incident: AlarmIncidentProjectionDto;
     };
 }
+
+export const EDGE_CONFIGURATION_LIFECYCLE_STATES = [
+    'validating',
+    'validation_failed',
+    'stored',
+    'staging',
+    'staged_for_restart',
+    'applied',
+    'timeout',
+    'delivery_failed',
+] as const;
+
+export type EdgeConfigurationLifecycleState = (typeof EDGE_CONFIGURATION_LIFECYCLE_STATES)[number];
