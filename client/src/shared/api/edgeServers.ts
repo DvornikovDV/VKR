@@ -9,6 +9,8 @@ export {
   revokeEdgeServerAccess,
   rotateEdgeServerCredential,
   unblockEdgeServer,
+  submitEdgeConfiguration,
+  getEdgeConfigurationOperation,
 } from './edgeServersCanonical'
 
 export type {
@@ -25,4 +27,5 @@ export type {
   EdgeServerUserRef,
   PersistentCredentialDisclosure,
   RegisterEdgeServerPayload,
+  EdgeConfigurationOperationResponse,
 } from './edgeServersCanonical'

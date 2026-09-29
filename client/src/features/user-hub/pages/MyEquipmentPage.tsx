@@ -9,6 +9,7 @@ import {
 } from '@/shared/edgePresentation'
 import { useEdgeStatus } from '@/shared/hooks/useEdgeStatus'
 import { getErrorDisplayMessage } from '@/shared/api/errorMessages'
+import { EdgeConfigModal } from '../components/EdgeConfigModal'
 
 function toErrorMessage(error: unknown, fallback: string): string {
   return getErrorDisplayMessage(error, fallback)
@@ -43,6 +44,12 @@ export function MyEquipmentPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+
+  const [configuredEdgeId, setConfiguredEdgeId] = useState<string | null>(null)
+  const configuredEdge = useMemo(
+    () => assignedEdges.find((e) => e._id === configuredEdgeId),
+    [assignedEdges, configuredEdgeId],
+  )
 
   const edgeIds = useMemo(() => assignedEdges.map((edge) => edge._id), [assignedEdges])
   const {
@@ -146,6 +153,13 @@ export function MyEquipmentPage() {
                   <div className="flex flex-wrap items-center gap-2">
                     <span className={getEdgeLifecycleBadgeClass(edge.lifecycleState)}>{lifecycleDisplayLabel}</span>
                     <span className={getEdgeAvailabilityBadgeClass(availability.online)}>{availabilityDisplayLabel}</span>
+                    <button
+                      type="button"
+                      onClick={() => setConfiguredEdgeId(edge._id)}
+                      className="rounded-md border border-[var(--color-surface-border)] px-2 py-1 text-xs text-white hover:bg-[var(--color-surface-200)]"
+                    >
+                      Настроить
+                    </button>
                   </div>
                 </div>
 
@@ -167,6 +181,15 @@ export function MyEquipmentPage() {
             )
           })}
         </div>
+      )}
+
+      {configuredEdgeId && configuredEdge && (
+        <EdgeConfigModal
+          edgeId={configuredEdgeId}
+          edgeName={configuredEdge.name}
+          isOpen={true}
+          onClose={() => setConfiguredEdgeId(null)}
+        />
       )}
     </section>
   )

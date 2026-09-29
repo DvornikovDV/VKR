@@ -512,3 +512,38 @@ export async function revokeEdgeServerAccess(
   const response = await apiClient.delete<unknown>(`/edge-servers/${edgeId}/bind/${userId}`)
   return normalizeCanonicalAdminEdgeServerResponse(response)
 }
+
+export interface EdgeConfigurationOperationResponse {
+  operationId: string
+  edgeId: string
+  revision: number
+  status: 'validating' | 'validation_failed' | 'delivery_pending' | 'delivery_failed' | 'applied'
+  errorMetadata?: Record<string, unknown> | null
+}
+
+export async function submitEdgeConfiguration(
+  edgeId: string,
+  payload: string,
+  idempotencyKey: string,
+): Promise<EdgeConfigurationOperationResponse> {
+  return apiClient.post<EdgeConfigurationOperationResponse>(
+    `/edge-configurations/${edgeId}/submit`,
+    undefined,
+    {
+      body: payload,
+      headers: {
+        'Idempotency-Key': idempotencyKey,
+        'Content-Type': 'text/yaml',
+      },
+    },
+  )
+}
+
+export async function getEdgeConfigurationOperation(
+  edgeId: string,
+  operationId: string,
+): Promise<EdgeConfigurationOperationResponse> {
+  return apiClient.get<EdgeConfigurationOperationResponse>(
+    `/edge-configurations/${edgeId}/operation/${operationId}`,
+  )
+}
