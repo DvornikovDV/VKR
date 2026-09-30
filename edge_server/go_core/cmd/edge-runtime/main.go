@@ -16,12 +16,69 @@ import (
 	"edge_server/go_core/internal/edgeconfig"
 	"edge_server/go_core/internal/runtimeapp"
 	"edge_server/go_core/internal/state"
+	"edge_server/go_core/internal/supervisor"
 )
 
 func main() {
 	interactive := cliinput.IsInteractive(os.Stdin)
 	configPathFlag := flag.String("config", "", "Path to operator-provided runtime config YAML")
 	flag.Parse()
+
+	vpsNodeID := os.Getenv("VPS_NODE_ID")
+	if vpsNodeID != "" {
+		infraToken := os.Getenv("INFRA_TOKEN")
+		if infraToken == "" {
+			exitWithError(interactive, "edge runtime requires INFRA_TOKEN when VPS_NODE_ID is set")
+			return
+		}
+		cloudURL := os.Getenv("CLOUD_URL")
+		if cloudURL == "" {
+			exitWithError(interactive, "edge runtime requires CLOUD_URL when VPS_NODE_ID is set")
+			return
+		}
+
+		ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+		defer stop()
+
+		cloudClient := supervisor.NewHTTPCloudClient(cloudURL)
+
+		spawner := func(spawnCtx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error) {
+			validated, err := edgeconfig.ValidateConfig(cfgRaw)
+			if err != nil {
+				return nil, fmt.Errorf("validate config: %w", err)
+			}
+			cfg := validated.Config
+			transport, err := cloud.NewWebSocketTransport(buildWebSocketTransportConfig(cfg))
+			if err != nil {
+				return nil, fmt.Errorf("setup transport: %w", err)
+			}
+
+			appCtx, appCancel := context.WithCancel(spawnCtx)
+			process, err := runtimeapp.New(appCtx, cfg, "", validated.Revision, transport, sessionToken)
+			if err != nil {
+				appCancel()
+				return nil, fmt.Errorf("setup runtime app: %w", err)
+			}
+
+			go func() {
+				if err := process.Runner.Run(appCtx); err != nil {
+					fmt.Fprintf(os.Stderr, "runtimeapp for edgeId %q failed: %v\n", edgeID, err)
+				}
+			}()
+
+			return appCancel, nil
+		}
+
+		sup := supervisor.New(cloudClient, vpsNodeID, infraToken, spawner)
+		if err := sup.Start(ctx); err != nil {
+			exitWithError(interactive, "edge runtime supervisor start failed: %v", err)
+			return
+		}
+
+		<-ctx.Done()
+		sup.Stop()
+		return
+	}
 
 	configPath, err := cliinput.ResolveConfigPath(
 		firstNonEmpty(*configPathFlag, os.Getenv("EDGE_CONFIG_PATH")),
