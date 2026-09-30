@@ -2,6 +2,8 @@ import bcrypt from 'bcrypt';
 import mongoose from 'mongoose';
 import { EdgeServer } from '../../models/EdgeServer';
 import type { AuthenticatedEdgeContext } from './edge-runtime-session';
+import jwt from 'jsonwebtoken';
+import { ENV } from '../../config/env';
 
 type EdgeAuthFailureCode =
     | 'edge_not_found'
@@ -48,13 +50,15 @@ async function resolveFinalAuthFailure(edgeId: string): Promise<EdgeAuthFailure>
 
 function normalizeEdgeHandshakePayload(
     socket: { handshake: { auth?: Record<string, unknown> } },
-): { edgeId: string; credentialSecret: string } | null {
+): { edgeId: string; credentialSecret?: string; sessionToken?: string } | null {
     const auth = socket.handshake.auth;
     const edgeId = typeof auth?.['edgeId'] === 'string' ? auth['edgeId'].trim() : '';
     const credentialSecret =
-        typeof auth?.['credentialSecret'] === 'string' ? auth['credentialSecret'].trim() : '';
+        typeof auth?.['credentialSecret'] === 'string' ? auth['credentialSecret'].trim() : undefined;
+    const sessionToken =
+        typeof auth?.['sessionToken'] === 'string' ? auth['sessionToken'].trim() : undefined;
 
-    if (!edgeId || !credentialSecret) {
+    if (!edgeId || (!credentialSecret && !sessionToken)) {
         return null;
     }
 
@@ -66,6 +70,7 @@ function normalizeEdgeHandshakePayload(
     return {
         edgeId,
         credentialSecret,
+        sessionToken,
     };
 }
 
@@ -91,8 +96,28 @@ export async function authenticatePersistentEdgeRuntime(
         return { ok: false, code: 'blocked' };
     }
 
+    if (payload.sessionToken) {
+        try {
+            const decoded = jwt.verify(payload.sessionToken, ENV.JWT_SECRET) as { edgeId: string };
+            if (decoded.edgeId !== payload.edgeId) {
+                return { ok: false, code: 'invalid_credential' };
+            }
+            
+            return {
+                ok: true,
+                context: {
+                    edgeId: edge._id.toString(),
+                    lifecycleState: 'Active',
+                    credentialVersion: edge.persistentCredential?.version ?? 0,
+                },
+            };
+        } catch {
+            return { ok: false, code: 'invalid_credential' };
+        }
+    }
+
     const persistentCredential = edge.persistentCredential;
-    if (!persistentCredential?.secretHash) {
+    if (!persistentCredential?.secretHash || !payload.credentialSecret) {
         return { ok: false, code: 'invalid_credential' };
     }
 

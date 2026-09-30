@@ -115,7 +115,7 @@ sources:
 		t.Fatalf("parse local source YAML: %v", err)
 	}
 	definitions := source.DefinitionsFromConfig(cfg.Sources)
-	manager := source.NewManager(productionSourceFactories())
+	manager := source.NewManager(context.Background(), productionSourceFactories())
 	t.Cleanup(func() { _, _ = manager.ApplyDefinitions(nil) })
 
 	report, err := manager.ApplyDefinitions(definitions)

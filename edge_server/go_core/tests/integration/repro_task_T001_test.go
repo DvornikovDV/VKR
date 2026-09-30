@@ -25,11 +25,11 @@ func TestReproTaskT001RuntimeFixtureConfigLoadsThroughRuntimeOwnedPath(t *testin
 		t.Fatalf("load runtime fixture config through production loader: %v", err)
 	}
 
-	_, err = runtimeapp.NewWithSourceFactoriesForTest(context.Background(), cfg, noopTransport{}, source.FactoryRegistry{
+	_, err = runtimeapp.NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, source.FactoryRegistry{
 		mockadapter.Kind: func() (source.Adapter, error) {
 			return mockadapter.New(), nil
 		},
-	})
+	}, getMockToken(t, cfg.Runtime.StateDir))
 	if err != nil {
 		t.Fatalf("consume runtime fixture config through runtime app wiring: %v", err)
 	}

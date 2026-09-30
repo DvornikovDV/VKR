@@ -192,7 +192,7 @@ func executeLocalCommand(ctx context.Context, options edgeControlOptions, deps e
 		return source.CommandResult{}, fmt.Errorf("load config: %w", err)
 	}
 
-	manager := source.NewManager(deps.factories)
+	manager := source.NewManager(context.Background(), deps.factories)
 	defer manager.ApplyDefinitions(nil)
 
 	if _, err := manager.ApplyDefinitions(source.DefinitionsFromConfig(cfg.Sources)); err != nil {

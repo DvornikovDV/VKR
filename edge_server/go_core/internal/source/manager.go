@@ -61,19 +61,28 @@ func (g *sourceGeneration) deactivate() {
 	})
 }
 
-func NewManager(factories FactoryRegistry) *Manager {
+func NewManager(ctx context.Context, factories FactoryRegistry) *Manager {
 	clonedFactories := make(FactoryRegistry, len(factories))
 	for kind, factory := range factories {
 		clonedFactories[kind] = factory
 	}
 
-	return &Manager{
+	manager := &Manager{
 		factories: clonedFactories,
 		sources:   make(map[string]*managedSource),
 		inFlight:  make(map[string]struct{}),
 		readings:  make(chan Reading, 64),
 		faults:    make(chan Fault, 64),
 	}
+
+	if ctx != nil {
+		go func() {
+			<-ctx.Done()
+			_ = manager.Close()
+		}()
+	}
+
+	return manager
 }
 
 func (m *Manager) ApplyDefinitions(definitions []Definition) (ApplyReport, error) {
@@ -228,6 +237,11 @@ func (m *Manager) ApplyDefinitions(definitions []Definition) (ApplyReport, error
 	sort.Strings(report.Stopped)
 
 	return report, nil
+}
+
+func (m *Manager) Close() error {
+	_, err := m.ApplyDefinitions(nil)
+	return err
 }
 
 func (m *Manager) Readings() <-chan Reading {

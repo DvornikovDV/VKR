@@ -15,6 +15,7 @@ import (
 	"edge_server/go_core/internal/config"
 	"edge_server/go_core/internal/edgeconfig"
 	"edge_server/go_core/internal/runtimeapp"
+	"edge_server/go_core/internal/state"
 )
 
 func main() {
@@ -57,7 +58,18 @@ func main() {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 
-	process, err := runtimeapp.New(ctx, cfg, configPath, validated.Revision, transport)
+	credentialStore := state.NewCredentialStore(cfg.Runtime.StateDir)
+	credential, exists, err := credentialStore.Load()
+	if err != nil {
+		exitWithError(interactive, "edge runtime credential load failed: %v", err)
+		return
+	}
+	if !exists {
+		exitWithError(interactive, "edge runtime credential load failed: credential.json not found")
+		return
+	}
+
+	process, err := runtimeapp.New(ctx, cfg, configPath, validated.Revision, transport, credential.CredentialSecret)
 	if err != nil {
 		exitWithError(interactive, "edge runtime app setup failed: %v", err)
 		return

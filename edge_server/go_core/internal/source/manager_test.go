@@ -20,7 +20,7 @@ func TestManagerAcceptsProductionModbusRTUAdapterThroughProtocolFactory(t *testi
 			{address: 10, registerType: modbus.INPUT_REGISTER}: 42,
 		},
 	}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return newModbusSerialAdapterWithFactory(func(connection modbusSerialConnection) (modbusRegisterClient, error) {
 				if connection.port != "COM3" || connection.slaveID != 7 {
@@ -57,7 +57,7 @@ func TestManagerAcceptsProductionModbusRTUAdapterThroughProtocolFactory(t *testi
 
 func TestManagerKeepsSourceFaultLocalAndValidatesStableReadingIdentity(t *testing.T) {
 	adapters := map[string]*boundaryAdapter{}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return &boundaryAdapter{adapters: adapters}, nil
 		},
@@ -134,7 +134,7 @@ func TestManagerKeepsSourceFaultLocalAndValidatesStableReadingIdentity(t *testin
 
 func TestManagerRecoversFailedSourceOnlyAfterAcceptedReadingWithoutBlockingOtherSources(t *testing.T) {
 	adapters := map[string]*boundaryAdapter{}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return &boundaryAdapter{adapters: adapters}, nil
 		},
@@ -208,7 +208,7 @@ func TestManagerRecoversFailedSourceOnlyAfterAcceptedReadingWithoutBlockingOther
 
 func TestManagerReusesStableProductionDefinitionsWithoutRedefinition(t *testing.T) {
 	adapters := map[string]*boundaryAdapter{}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return &boundaryAdapter{adapters: adapters}, nil
 		},
@@ -254,7 +254,7 @@ func TestManagerReusesStableProductionDefinitionsWithoutRedefinition(t *testing.
 func TestManagerPreservesExistingSourceWhenReconfigurationFails(t *testing.T) {
 	applyErr := errors.New("adapter apply failed")
 	factoryCalls := 0
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			factoryCalls++
 			if factoryCalls == 2 {
@@ -297,7 +297,7 @@ func TestManagerPreservesExistingSourceWhenReconfigurationFails(t *testing.T) {
 
 func TestManagerDoesNotHoldStateLockWhileClosingAdapter(t *testing.T) {
 	adapter := &closePublishingAdapter{}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return adapter, nil
 		},
@@ -326,7 +326,7 @@ func TestManagerDoesNotHoldStateLockWhileClosingAdapter(t *testing.T) {
 
 func TestManagerFaultNotificationSaturationDoesNotBlockSourceOrShutdown(t *testing.T) {
 	adapter := &boundaryAdapter{}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return adapter, nil
 		},
@@ -369,7 +369,7 @@ func TestManagerFaultNotificationSaturationDoesNotBlockSourceOrShutdown(t *testi
 
 func TestManagerRejectsStaleGenerationEventsAfterSourceReplacement(t *testing.T) {
 	adapters := make([]*boundaryAdapter, 0, 2)
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			adapter := &boundaryAdapter{}
 			adapters = append(adapters, adapter)
@@ -511,7 +511,7 @@ func TestDefinitionsFromConfigPreservesMetricMappingFields(t *testing.T) {
 
 func TestManagerApplyDefinitionsClonesCommandRangeMetadata(t *testing.T) {
 	adapter := &boundaryAdapter{}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return adapter, nil
 		},
@@ -547,7 +547,7 @@ func TestManagerRoutesCommandThroughConfiguredSource(t *testing.T) {
 	adapter := &commandBoundaryAdapter{
 		result: CommandResult{Status: CommandStatusConfirmed},
 	}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return adapter, nil
 		},
@@ -581,7 +581,7 @@ func TestManagerRoutesSetNumberCommandThroughConfiguredSource(t *testing.T) {
 	adapter := &commandBoundaryAdapter{
 		result: CommandResult{Status: CommandStatusConfirmed},
 	}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return adapter, nil
 		},
@@ -615,7 +615,7 @@ func TestManagerFailsMissingSetNumberCommandMapping(t *testing.T) {
 	adapter := &commandBoundaryAdapter{
 		result: CommandResult{Status: CommandStatusConfirmed},
 	}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return adapter, nil
 		},
@@ -646,7 +646,7 @@ func TestManagerFailsMissingSetNumberCommandMapping(t *testing.T) {
 }
 
 func TestManagerFailsUnknownCommandTargets(t *testing.T) {
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return &commandBoundaryAdapter{result: CommandResult{Status: CommandStatusConfirmed}}, nil
 		},
@@ -683,7 +683,7 @@ func TestManagerFailsUnknownCommandTargets(t *testing.T) {
 }
 
 func TestManagerFailsWhenAdapterIsNotCommandCapable(t *testing.T) {
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return &boundaryAdapter{}, nil
 		},
@@ -715,7 +715,7 @@ func TestManagerRejectsBusyCommandTarget(t *testing.T) {
 		blockRelease: release,
 		result:       CommandResult{Status: CommandStatusConfirmed},
 	}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return adapter, nil
 		},
@@ -776,7 +776,7 @@ func TestManagerRejectsBusySetNumberCommandTarget(t *testing.T) {
 		blockRelease: release,
 		result:       CommandResult{Status: CommandStatusConfirmed},
 	}
-	manager := NewManager(FactoryRegistry{
+	manager := NewManager(context.Background(), FactoryRegistry{
 		ModbusRTUKind: func() (Adapter, error) {
 			return adapter, nil
 		},

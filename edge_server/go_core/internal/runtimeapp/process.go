@@ -29,12 +29,12 @@ type Process struct {
 	sourceConfigRevision string
 }
 
-func New(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport) (*Process, error) {
-	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, productionSourceFactories())
+func New(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, sessionToken string) (*Process, error) {
+	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, productionSourceFactories(), sessionToken)
 }
 
-func NewWithSourceFactoriesForTest(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
-	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, factories, bridgeOpts...)
+func NewWithSourceFactoriesForTest(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, sessionToken string, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
+	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, factories, sessionToken, bridgeOpts...)
 }
 
 func productionSourceFactories() source.FactoryRegistry {
@@ -48,7 +48,7 @@ func productionSourceFactories() source.FactoryRegistry {
 	}
 }
 
-func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
+func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, sessionToken string, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("runtime app context is required")
 	}
@@ -58,19 +58,11 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 	if len(factories) == 0 {
 		return nil, fmt.Errorf("runtime app source factory registry is required")
 	}
+	if sessionToken == "" {
+		return nil, fmt.Errorf("runtime app session token is required")
+	}
 	if err := state.EnsureRuntimePersistenceBoundaries(cfg.Runtime.StateDir); err != nil {
 		return nil, fmt.Errorf("initialize runtime persistence boundaries: %w", err)
-	}
-	credentialStore := state.NewCredentialStore(cfg.Runtime.StateDir)
-	credential, exists, err := credentialStore.Load()
-	if err != nil {
-		return nil, fmt.Errorf("load startup credential boundary: %w", err)
-	}
-	if !exists {
-		return nil, fmt.Errorf("credential.json is required in runtime.stateDir")
-	}
-	if credential.EdgeID != cfg.Runtime.EdgeID {
-		return nil, fmt.Errorf("credential.json edgeId %q does not match runtime.edgeId %q", credential.EdgeID, cfg.Runtime.EdgeID)
 	}
 
 	runner := runtime.NewWithTransport(transport)
@@ -87,24 +79,14 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 	}
 	bootstrap := runtime.NewBootstrapSession(runner)
 	runtimeStore := state.NewRuntimeStateStore(cfg.Runtime.StateDir)
-	existingRuntimeState, existingRuntimeStateFound, err := runtimeStore.Load()
-	if err != nil {
+	if _, _, err := runtimeStore.Load(); err != nil {
 		return nil, fmt.Errorf("load existing runtime-state boundary: %w", err)
-	}
-	if existingRuntimeStateFound {
-		if err := state.ValidateFreshCredentialInstallation(
-			credential,
-			existingRuntimeState.CredentialStatus,
-			existingRuntimeState.CredentialVersion,
-		); err != nil {
-			return nil, err
-		}
 	}
 	statusStore := state.NewStatusStore(cfg.Runtime.StateDir)
 	if _, _, err := statusStore.Load(); err != nil {
 		return nil, fmt.Errorf("load existing status snapshot: %w", err)
 	}
-	sources := source.NewManager(factories)
+	sources := source.NewManager(ctx, factories)
 	if err := runner.BindRuntimeStateStore(runtimeStatusProjector{
 		runtimeStore: runtimeStore,
 		statusStore:  statusStore,
@@ -113,9 +95,9 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 		return nil, fmt.Errorf("bind runtime-state store: %w", err)
 	}
 	if err := bootstrap.LoadPersistentCredential(runtime.PersistentCredentialInput{
-		EdgeID:           credential.EdgeID,
-		Version:          credential.Version,
-		CredentialSecret: credential.CredentialSecret,
+		EdgeID:           cfg.Runtime.EdgeID,
+		Version:          1,
+		CredentialSecret: sessionToken,
 	}); err != nil {
 		return nil, fmt.Errorf("load persistent credential into runtime: %w", err)
 	}
@@ -203,7 +185,6 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 		Sources:              sources,
 		ReadingDispatcher:    readingDispatcher,
 		AlarmDetector:        alarmDetector,
-		credentialStore:      credentialStore,
 		expectedEdgeID:       cfg.Runtime.EdgeID,
 		sourceConfigRevision: sourceConfigRevision,
 	}, nil

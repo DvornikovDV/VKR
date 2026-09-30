@@ -5,6 +5,7 @@ import type {
     EdgeAvailabilitySnapshot,
     EdgePersistentCredentialMetadata,
 } from '../models/EdgeServer';
+import jwt from 'jsonwebtoken';
 
 const DEFAULT_BCRYPT_ROUNDS = 10;
 
@@ -152,4 +153,13 @@ export function unblockEdgeAggregate(
         }),
         lastLifecycleEventAt: now,
     };
+}
+
+export interface EdgeSessionTokenPayload {
+    edgeId: string;
+}
+
+export function generateEdgeSessionToken(edgeId: string, expiresIn = '5m'): string {
+    const payload: EdgeSessionTokenPayload = { edgeId };
+    return jwt.sign(payload, ENV.JWT_SECRET, { expiresIn });
 }

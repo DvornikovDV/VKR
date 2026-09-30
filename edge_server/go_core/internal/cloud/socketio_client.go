@@ -29,6 +29,7 @@ type SocketIOClient struct {
 	handlers       LifecycleHandlers
 	mu             sync.Mutex
 	pendingEdgeDis *EdgeDisconnect
+	ctxCancel      context.CancelFunc
 }
 
 func NewSocketIOClient(cfg SocketIOClientConfig) (*SocketIOClient, error) {
@@ -103,10 +104,33 @@ func (c *SocketIOClient) Connect(ctx context.Context, auth HandshakeAuth) error 
 	}
 	c.clearPendingEdgeDisconnect()
 
-	return c.transport.Connect(ctx, normalizedAuth)
+	err = c.transport.Connect(ctx, normalizedAuth)
+	if err == nil {
+		c.mu.Lock()
+		if c.ctxCancel != nil {
+			c.ctxCancel()
+		}
+		var watchCtx context.Context
+		watchCtx, c.ctxCancel = context.WithCancel(ctx)
+		c.mu.Unlock()
+
+		go func() {
+			<-watchCtx.Done()
+			if ctx.Err() != nil {
+				_ = c.transport.Disconnect()
+			}
+		}()
+	}
+	return err
 }
 
 func (c *SocketIOClient) Disconnect() error {
+	c.mu.Lock()
+	if c.ctxCancel != nil {
+		c.ctxCancel()
+		c.ctxCancel = nil
+	}
+	c.mu.Unlock()
 	c.clearPendingEdgeDisconnect()
 	return c.transport.Disconnect()
 }

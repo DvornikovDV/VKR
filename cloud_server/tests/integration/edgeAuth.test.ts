@@ -1,0 +1,74 @@
+import { afterAll, afterEach, beforeAll, beforeEach, describe, expect, it } from 'vitest';
+import { connectDatabase, disconnectDatabase } from '../../src/database/mongoose';
+import { EdgeServer } from '../../src/models/EdgeServer';
+import { User } from '../../src/models/User';
+import { getConnectedEdgeSocketCount } from '../../src/socket/io';
+import { generateEdgeSessionToken } from '../../src/services/edge-lifecycle.domain';
+import {
+    cleanupClientSockets,
+    connectEdgeExpectingError,
+    connectEdgeSocket,
+    createAdminSession,
+    ensureServerListening,
+    registerEdge,
+    stopServerIfStarted,
+} from './edge-socket.helpers';
+
+describe('Edge socket auth runtime path with session token', () => {
+    let socketBaseUrl = '';
+    let startedSocketServer = false;
+    const activeSockets = new Set<import('socket.io-client').Socket>();
+
+    beforeAll(async () => {
+        await connectDatabase();
+        const listening = await ensureServerListening();
+        socketBaseUrl = listening.socketBaseUrl;
+        startedSocketServer = listening.startedSocketServer;
+    });
+
+    afterAll(async () => {
+        await cleanupClientSockets(activeSockets);
+        await EdgeServer.deleteMany({});
+        await User.deleteMany({});
+        await stopServerIfStarted(startedSocketServer);
+        await disconnectDatabase();
+    });
+
+    beforeEach(async () => {
+        await cleanupClientSockets(activeSockets);
+        await EdgeServer.deleteMany({});
+        await User.deleteMany({});
+    });
+
+    afterEach(async () => {
+        await cleanupClientSockets(activeSockets);
+    });
+
+    it('accepts /edge connect with a valid session token', async () => {
+        const { adminToken } = await createAdminSession('edge_socket_session_admin@test.com');
+        const registered = await registerEdge(adminToken, 'Edge Session Auth');
+
+        const sessionToken = generateEdgeSessionToken(registered.edgeId);
+
+        const edgeSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
+            edgeId: registered.edgeId,
+            sessionToken,
+        });
+
+        expect(edgeSocket.connected).toBe(true);
+        expect(getConnectedEdgeSocketCount(registered.edgeId)).toBe(1);
+    });
+    
+    it('rejects /edge connect with an invalid session token', async () => {
+        const { adminToken } = await createAdminSession('edge_socket_invalid_session_admin@test.com');
+        const registered = await registerEdge(adminToken, 'Edge Session Auth Invalid');
+
+        const connectError = await connectEdgeExpectingError(socketBaseUrl, activeSockets, {
+            edgeId: registered.edgeId,
+            sessionToken: 'invalid.token.here',
+        });
+
+        expect(connectError).toBe('invalid_credential');
+        expect(getConnectedEdgeSocketCount(registered.edgeId)).toBe(0);
+    });
+});

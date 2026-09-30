@@ -6,6 +6,7 @@ import {
     rotateEdgeCredentialAggregate,
     unblockEdgeAggregate,
     verifyPersistentCredentialSecret,
+    generateEdgeSessionToken,
 } from '../../src/services/edge-lifecycle.domain';
 
 describe('edge-lifecycle.domain', () => {
@@ -81,5 +82,17 @@ describe('edge-lifecycle.domain', () => {
 
         await expect(verifyPersistentCredentialSecret(plain, hash)).resolves.toBe(true);
         await expect(verifyPersistentCredentialSecret('wrong-secret', hash)).resolves.toBe(false);
+    });
+
+    it('generates short-lived session token with edgeId payload', () => {
+        // We set JWT_SECRET in test env usually, but we can just test that it returns a string
+        const token = generateEdgeSessionToken('test-edge-id');
+        expect(typeof token).toBe('string');
+        expect(token.split('.')).toHaveLength(3); // Standard JWT format
+        
+        // Let's decode it to check payload
+        const jwt = require('jsonwebtoken');
+        const decoded = jwt.decode(token);
+        expect(decoded).toMatchObject({ edgeId: 'test-edge-id' });
     });
 });
