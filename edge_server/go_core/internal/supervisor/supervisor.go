@@ -70,4 +70,3 @@ func (s *Supervisor) Stop() error {
 
 	return nil
 }
-

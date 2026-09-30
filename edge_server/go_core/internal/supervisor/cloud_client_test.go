@@ -55,7 +55,7 @@ func TestHTTPCloudClient_FetchConfigs(t *testing.T) {
 		if resp.Configs[0].EdgeID != "edge-1" {
 			t.Errorf("expected edgeId edge-1, got %s", resp.Configs[0].EdgeID)
 		}
-		
+
 		var configData map[string]interface{}
 		if err := json.Unmarshal(resp.Configs[0].Config, &configData); err != nil {
 			t.Fatalf("failed to unmarshal config: %v", err)

@@ -41,19 +41,18 @@ func (m *mockTransport) Connect(ctx context.Context, auth cloud.HandshakeAuth) e
 	}
 	return nil
 }
-func (m *mockTransport) Disconnect() error                                     { return nil }
-func (m *mockTransport) OnEdgeDisconnect(handler func(any))                    {}
-func (m *mockTransport) OnExecuteCommand(handler func(any))                    {}
-func (m *mockTransport) OnConfigValidate(handler func(any))                    {}
-func (m *mockTransport) OnConfigStage(handler func(any))                       {}
+func (m *mockTransport) Disconnect() error                  { return nil }
+func (m *mockTransport) OnEdgeDisconnect(handler func(any)) {}
+func (m *mockTransport) OnExecuteCommand(handler func(any)) {}
+func (m *mockTransport) OnConfigValidate(handler func(any)) {}
+func (m *mockTransport) OnConfigStage(handler func(any))    {}
 func (m *mockTransport) OnConnect(handler func() error) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
 	m.onConnect = handler
 }
-func (m *mockTransport) OnConnectError(handler func(error))                    {}
-func (m *mockTransport) OnDisconnect(handler func(string))                     {}
-
+func (m *mockTransport) OnConnectError(handler func(error)) {}
+func (m *mockTransport) OnDisconnect(handler func(string))  {}
 
 type mockAdapter struct {
 	deviceID string
@@ -69,10 +68,10 @@ func (m *mockAdapter) ApplyDefinition(def source.Definition, sink source.Sink) e
 		for i := 0; i < 10; i++ {
 			sink.PublishReading(source.RawReading{
 				SourceID: def.SourceID,
-				DeviceID: m.deviceID, 
-				Metric: m.metric, 
-				Value: m.value, 
-				TS: time.Now().UnixMilli(),
+				DeviceID: m.deviceID,
+				Metric:   m.metric,
+				Value:    m.value,
+				TS:       time.Now().UnixMilli(),
 			})
 			time.Sleep(10 * time.Millisecond)
 		}
