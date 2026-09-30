@@ -9,6 +9,7 @@ import { initSocketIO } from './socket/io';
 import { errorMiddleware, notFoundMiddleware } from './api/middlewares/error.middleware';
 import apiRouter from './api/routes';
 import authRouter from './api/auth.routes';
+import internalEdgeNodesRouter from './routes/internal/edgeNodes';
 import { setupSwagger } from './api/swagger';
 import { provisionDefaultAdmin } from './scripts/seed';
 
@@ -32,6 +33,8 @@ setupSwagger(app);
 app.use('/api', authRouter);
 // API resources: /api/diagrams, /api/edge-servers, etc.
 app.use('/api', apiRouter);
+// Internal API resources: /api/internal/edge-nodes
+app.use('/api/internal/edge-nodes', internalEdgeNodesRouter);
 
 // ── Health check ──────────────────────────────────────────────────────────
 app.get('/health', (_req, res) => {

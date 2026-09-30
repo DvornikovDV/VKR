@@ -88,4 +88,7 @@ export const ENV = {
 
     /** Number of random bytes for persistent reconnect secret generation */
     EDGE_PERSISTENT_SECRET_BYTES: optional_positive_int('EDGE_PERSISTENT_SECRET_BYTES', 48),
+
+    /** Infrastructure token for internal API access */
+    INFRA_TOKEN: optional_trimmed_string('INFRA_TOKEN'),
 } as const;
