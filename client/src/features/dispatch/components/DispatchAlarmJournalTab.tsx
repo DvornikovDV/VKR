@@ -182,7 +182,7 @@ export function DispatchAlarmJournalTab({
         setJournalResponse(null)
         setJournalLoadState({
           status: 'error',
-          error: 'Alarm incident response did not match the selected Edge Server.',
+          error: 'Alarm incident response did not match the selected Object.',
         })
         return
       }

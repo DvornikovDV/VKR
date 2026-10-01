@@ -5,17 +5,13 @@ import {
   getAdminEdgeFleet,
   registerAdminEdgeServer,
   revokeEdgeServerAccess,
-  rotateEdgeServerCredential,
   unblockEdgeServer,
   type CanonicalAdminEdgeServer,
-  type EdgeCredentialDisclosureResponse,
   type EdgeLifecycleState,
   type EdgeServerUserRef,
 } from '@/shared/api/edgeServers'
 import { getUsers, type UserRow } from '@/shared/api/users'
 import { useEdgeStatus } from '@/shared/hooks/useEdgeStatus'
-import { copyInstallerJsonToClipboard } from '@/features/admin-hub/model/edgeCredentialClipboard'
-import { serializeEdgeCredentialInstallerPayload } from '@/features/admin-hub/model/edgeCredentialInstallerPayload'
 import {
   getEdgeAvailabilityDisplayLabel,
   getEdgeLifecycleDisplayLabel,
@@ -26,9 +22,7 @@ interface RegisterFormState {
   name: string
 }
 
-type CredentialAction = 'rotate' | 'block' | 'unblock'
-
-type CopyStatus = 'idle' | 'copied' | 'failed'
+type CredentialAction = 'block' | 'unblock'
 
 const INITIAL_REGISTER_FORM: RegisterFormState = {
   name: '',
@@ -95,8 +89,6 @@ function lifecycleBadgeClass(lifecycleState: EdgeLifecycleState): string {
 
 function credentialActionPendingLabel(action: CredentialAction): string {
   switch (action) {
-    case 'rotate':
-      return 'Ротация...'
     case 'block':
       return 'Блокировка...'
     case 'unblock':
@@ -114,8 +106,6 @@ export function EdgeFleetPage() {
   const [registerOpen, setRegisterOpen] = useState(false)
   const [registerForm, setRegisterForm] = useState<RegisterFormState>(INITIAL_REGISTER_FORM)
   const [isRegistering, setIsRegistering] = useState(false)
-  const [latestDisclosure, setLatestDisclosure] = useState<EdgeCredentialDisclosureResponse | null>(null)
-  const [installerJsonCopyStatus, setInstallerJsonCopyStatus] = useState<CopyStatus>('idle')
   const [credentialActionEdgeId, setCredentialActionEdgeId] = useState<string | null>(null)
   const [credentialAction, setCredentialAction] = useState<CredentialAction | null>(null)
 
@@ -131,11 +121,6 @@ export function EdgeFleetPage() {
 
   const edgeIds = useMemo(() => edgeServers.map((edge) => edge._id), [edgeServers])
   const { getSnapshot, refresh: refreshEdgeStatus } = useEdgeStatus({ edgeIds, scope: 'admin' })
-  const installerJson = useMemo(
-    () => (latestDisclosure ? serializeEdgeCredentialInstallerPayload(latestDisclosure) : ''),
-    [latestDisclosure],
-  )
-
   const assignableUsers = useMemo(
     () => users.filter((user) => user.role === 'USER' && !user.isBanned && !user.isDeleted),
     [users],
@@ -180,34 +165,9 @@ export function EdgeFleetPage() {
       return
     }
 
-    setLatestDisclosure(null)
-    setInstallerJsonCopyStatus('idle')
     setIsRefreshing(true)
     await Promise.all([loadData(), refreshEdgeStatus()])
     setIsRefreshing(false)
-  }
-
-  function discloseCredential(disclosure: EdgeCredentialDisclosureResponse) {
-    setInstallerJsonCopyStatus('idle')
-    setLatestDisclosure(disclosure)
-  }
-
-  function hideLatestDisclosure() {
-    setLatestDisclosure(null)
-    setInstallerJsonCopyStatus('idle')
-  }
-
-  async function handleCopyInstallerJson() {
-    if (!installerJson) {
-      return
-    }
-
-    try {
-      await copyInstallerJsonToClipboard(installerJson)
-      setInstallerJsonCopyStatus('copied')
-    } catch {
-      setInstallerJsonCopyStatus('failed')
-    }
   }
 
   async function handleRegisterSubmit(event: React.FormEvent<HTMLFormElement>) {
@@ -220,11 +180,10 @@ export function EdgeFleetPage() {
     setIsRegistering(true)
 
     try {
-      const disclosure = await registerAdminEdgeServer({
+      const { edge } = await registerAdminEdgeServer({
         name: registerForm.name.trim(),
       })
-      setEdgeServers((prev) => [disclosure.edge, ...prev])
-      discloseCredential(disclosure)
+      setEdgeServers((prev) => [edge, ...prev])
       setRegisterForm(INITIAL_REGISTER_FORM)
       setRegisterOpen(false)
     } catch (registerError) {
@@ -244,28 +203,20 @@ export function EdgeFleetPage() {
     setCredentialAction(action)
 
     try {
-      if (action === 'rotate') {
-        const disclosure = await rotateEdgeServerCredential(edgeId)
-        setEdgeServers((prev) => prev.map((edge) => (edge._id === edgeId ? disclosure.edge : edge)))
-        discloseCredential(disclosure)
-      } else if (action === 'block') {
+      if (action === 'block') {
         const updated = await blockAdminEdgeServer(edgeId)
         setEdgeServers((prev) => prev.map((edge) => (edge._id === edgeId ? updated : edge)))
-        hideLatestDisclosure()
       } else {
-        const disclosure = await unblockEdgeServer(edgeId)
-        setEdgeServers((prev) => prev.map((edge) => (edge._id === edgeId ? disclosure.edge : edge)))
-        discloseCredential(disclosure)
+        const { edge: unblockedEdge } = await unblockEdgeServer(edgeId)
+        setEdgeServers((prev) => prev.map((edge) => (edge._id === edgeId ? unblockedEdge : edge)))
       }
 
       await refreshEdgeStatus()
     } catch (actionError) {
       const fallback =
-        action === 'rotate'
-          ? 'Не удалось ротировать ключ объекта.'
-          : action === 'block'
-            ? 'Не удалось заблокировать объект.'
-            : 'Не удалось разблокировать объект.'
+        action === 'block'
+          ? 'Не удалось заблокировать объект.'
+          : 'Не удалось разблокировать объект.'
       setError(normalizeError(actionError, fallback))
     } finally {
       setCredentialActionEdgeId(null)
@@ -361,7 +312,7 @@ export function EdgeFleetPage() {
         <div>
           <h1 className="text-xl font-semibold text-white">Объекты</h1>
           <p className="text-sm text-[#94a3b8]">
-            Регистрируйте объекты, ротируйте ключи, блокируйте доступ и управляйте назначениями пользователей.
+            Регистрируйте объекты, блокируйте доступ и управляйте назначениями пользователей.
           </p>
         </div>
 
@@ -390,86 +341,6 @@ export function EdgeFleetPage() {
         </p>
       )}
 
-      {latestDisclosure && (
-        <section className="mb-4 rounded-lg border border-[var(--color-brand-600)]/40 bg-[var(--color-brand-600)]/10 p-4">
-          <div className="flex flex-wrap items-start justify-between gap-3">
-            <div>
-              <h2 className="text-sm font-semibold text-white">Одноразовый постоянный ключ</h2>
-              <p className="mt-1 text-xs text-[#cbd5e1]">
-                Сохраните секрет сейчас. Он показывается только после регистрации, ротации или разблокировки.
-              </p>
-            </div>
-            <button
-              type="button"
-              onClick={hideLatestDisclosure}
-              className="rounded-md border border-[var(--color-surface-border)] px-2 py-1 text-xs text-white hover:bg-[var(--color-surface-200)]"
-            >
-              Скрыть секрет
-            </button>
-          </div>
-
-          <dl className="mt-3 grid gap-2 text-xs text-[#e2e8f0] sm:grid-cols-2">
-            <div>
-              <dt className="text-[#94a3b8]">ID объекта</dt>
-              <dd className="font-mono">{latestDisclosure.persistentCredential.edgeId}</dd>
-            </div>
-            <div>
-              <dt className="text-[#94a3b8]">Версия</dt>
-              <dd>v{latestDisclosure.persistentCredential.version}</dd>
-            </div>
-            <div>
-              <dt className="text-[#94a3b8]">Выпущен</dt>
-              <dd>{formatUtcTimestamp(latestDisclosure.persistentCredential.issuedAt)}</dd>
-            </div>
-            <div>
-              <dt className="text-[#94a3b8]">Состояние</dt>
-              <dd>{getEdgeLifecycleDisplayLabel(latestDisclosure.edge.lifecycleState)}</dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-[#94a3b8]">Секрет ключа</dt>
-              <dd className="mt-1 rounded-md bg-black/30 px-2 py-2 font-mono">
-                {latestDisclosure.persistentCredential.credentialSecret}
-              </dd>
-            </div>
-            <div className="sm:col-span-2">
-              <dt className="text-[#94a3b8]">Инструкции</dt>
-              <dd>{latestDisclosure.persistentCredential.instructions}</dd>
-            </div>
-          </dl>
-
-          <div className="mt-3 space-y-2 text-xs text-[#e2e8f0]">
-            <label className="block text-[#94a3b8]" htmlFor="edge-installer-json">
-              JSON установщика
-            </label>
-            <textarea
-              id="edge-installer-json"
-              aria-label="JSON установщика"
-              readOnly
-              value={installerJson}
-              rows={12}
-              className="w-full resize-y rounded-md border border-[var(--color-surface-border)] bg-black/30 px-2 py-2 font-mono text-xs text-[#e2e8f0]"
-            />
-            <div className="flex flex-wrap items-center gap-2">
-              <button
-                type="button"
-                onClick={handleCopyInstallerJson}
-                className="rounded-md border border-[var(--color-brand-600)]/50 px-2 py-1.5 text-xs text-[var(--color-brand-300)] hover:bg-[var(--color-brand-600)]/10"
-              >
-                Скопировать JSON установщика
-              </button>
-              {installerJsonCopyStatus === 'copied' && (
-                <span className="text-xs text-[var(--color-online)]">JSON установщика скопирован.</span>
-              )}
-              {installerJsonCopyStatus === 'failed' && (
-                <span className="text-xs text-[var(--color-danger)]">
-                  Не удалось скопировать. Выделите и скопируйте JSON установщика вручную.
-                </span>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
       <div className="overflow-x-auto rounded-lg border border-[var(--color-surface-border)] bg-[var(--color-surface-100)]">
         <table className="min-w-full text-left text-sm text-[#e2e8f0]">
           <thead className="bg-[var(--color-surface-200)] text-xs uppercase tracking-wide text-[#94a3b8]">
@@ -477,7 +348,6 @@ export function EdgeFleetPage() {
               <th className="px-3 py-3">Название</th>
               <th className="px-3 py-3">Состояние</th>
               <th className="px-3 py-3">Доступность</th>
-              <th className="px-3 py-3">Постоянный ключ</th>
               <th className="px-3 py-3">Назначенные пользователи</th>
               <th className="px-3 py-3">Зарегистрировал</th>
               <th className="px-3 py-3">Действия</th>
@@ -486,13 +356,13 @@ export function EdgeFleetPage() {
           <tbody>
             {isLoading ? (
               <tr>
-                <td className="px-3 py-6 text-[#94a3b8]" colSpan={7}>
+                <td className="px-3 py-6 text-[#94a3b8]" colSpan={6}>
                   Загрузка объектов...
                 </td>
               </tr>
             ) : edgeServers.length === 0 ? (
               <tr>
-                <td className="px-3 py-6 text-[#94a3b8]" colSpan={7}>
+                <td className="px-3 py-6 text-[#94a3b8]" colSpan={6}>
                   Объекты пока не зарегистрированы.
                 </td>
               </tr>
@@ -505,7 +375,6 @@ export function EdgeFleetPage() {
                     ? edge.createdBy.email
                     : 'Неизвестно'
                 const isCredentialActionInProgress = credentialActionEdgeId === edge._id
-                const canRotateCredential = edge.lifecycleState === 'Active'
                 const canBlockEdge = edge.lifecycleState === 'Active'
                 const canUnblockEdge = edge.lifecycleState === 'Blocked'
 
@@ -533,13 +402,6 @@ export function EdgeFleetPage() {
                         </p>
                       </div>
                     </td>
-                    <td className="px-3 py-3 text-xs text-[#cbd5e1]">
-                      {typeof edge.persistentCredentialVersion === 'number' ? (
-                        <span>v{edge.persistentCredentialVersion}</span>
-                      ) : (
-                        <span className="text-[#94a3b8]">Не выпущен</span>
-                      )}
-                    </td>
                     <td className="px-3 py-3 text-[#cbd5e1]">
                       {assignedUsers.length === 0
                         ? 'Не назначены'
@@ -548,18 +410,6 @@ export function EdgeFleetPage() {
                     <td className="px-3 py-3 text-[#94a3b8]">{createdByEmail}</td>
                     <td className="px-3 py-3">
                       <div className="flex flex-wrap items-center gap-2">
-                        {canRotateCredential ? (
-                          <button
-                            type="button"
-                            onClick={() => void handleCredentialAction(edge._id, 'rotate')}
-                            disabled={Boolean(credentialActionEdgeId)}
-                            className="rounded-md border border-[var(--color-brand-600)]/50 px-2 py-1.5 text-xs text-[var(--color-brand-300)] hover:bg-[var(--color-brand-600)]/10 disabled:cursor-not-allowed disabled:opacity-50"
-                          >
-                            {isCredentialActionInProgress && credentialAction === 'rotate'
-                              ? credentialActionPendingLabel('rotate')
-                              : 'Ротировать ключ'}
-                          </button>
-                        ) : null}
                         {canBlockEdge ? (
                           <button
                             type="button"
@@ -615,7 +465,7 @@ export function EdgeFleetPage() {
           <div className="w-full max-w-md rounded-lg border border-[var(--color-surface-border)] bg-[var(--color-surface-100)] p-4">
             <h2 className="text-base font-semibold text-white">Зарегистрировать объект</h2>
             <p className="mt-1 text-sm text-[#94a3b8]">
-              Создайте новый объект и получите одноразовый постоянный ключ.
+              Зарегистрируйте новый объект.
             </p>
 
             <form className="mt-4 space-y-3" onSubmit={(event) => void handleRegisterSubmit(event)}>

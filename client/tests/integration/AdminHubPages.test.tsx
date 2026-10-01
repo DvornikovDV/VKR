@@ -297,7 +297,7 @@ describe('Admin Hub routes and pages (canonical edge contract)', () => {
     expect(await screen.findByRole('heading', { name: 'Мнемосхемы администратора' })).toBeInTheDocument()
   })
 
-  it('shows one-time persistent credential disclosure for register, rotate, and unblock without keeping old secret visible', async () => {
+  it('registers an Object (Edge) and allows block/unblock actions without displaying a credential disclosure modal', async () => {
     const users = [
       {
         _id: 'u1',
@@ -337,12 +337,6 @@ describe('Admin Hub routes and pages (canonical edge contract)', () => {
 
     installCanonicalEdgeFleetHandlers({ fleetRef, users })
 
-    const registrationSecret = 'register-secret-value'
-    const rotateSecret = 'rotate-secret-value'
-    const unblockSecret = 'unblock-secret-value'
-    const writeText = vi.fn(async (_text: string) => undefined)
-    writeText.mockRejectedValueOnce(new Error('Clipboard unavailable'))
-
     server.use(
       http.post('/api/edge-servers', async ({ request }) => {
         const body = (await request.json()) as { name: string }
@@ -365,43 +359,15 @@ describe('Admin Hub routes and pages (canonical edge contract)', () => {
               edge: created,
               persistentCredential: {
                 edgeId: created._id,
-                credentialSecret: registrationSecret,
+                credentialSecret: 'secret',
                 version: 1,
                 issuedAt: '2026-03-29T10:10:00.000Z',
-                instructions: 'Use this secret as the edge runtime persistent credential.',
+                instructions: 'Use this secret.',
               },
             },
           },
           { status: 201 },
         )
-      }),
-      http.post('/api/edge-servers/:edgeId/rotate-credential', ({ params }) => {
-        const edgeId = String(params.edgeId)
-        const target = fleetRef.current.find((edge) => edge._id === edgeId)
-        if (!target) {
-          return HttpResponse.json({ status: 'error', message: 'Edge not found' }, { status: 404 })
-        }
-
-        const updated: MockEdge = {
-          ...target,
-          persistentCredentialVersion: (target.persistentCredentialVersion ?? 0) + 1,
-          lastLifecycleEventAt: '2026-03-29T10:20:00.000Z',
-        }
-        fleetRef.current = fleetRef.current.map((edge) => (edge._id === edgeId ? updated : edge))
-
-        return HttpResponse.json({
-          status: 'success',
-          data: {
-            edge: updated,
-            persistentCredential: {
-              edgeId,
-              credentialSecret: rotateSecret,
-              version: updated.persistentCredentialVersion,
-              issuedAt: '2026-03-29T10:20:00.000Z',
-              instructions: 'Use this secret as the edge runtime persistent credential.',
-            },
-          },
-        })
       }),
       http.post('/api/edge-servers/:edgeId/unblock', ({ params }) => {
         const edgeId = String(params.edgeId)
@@ -423,11 +389,11 @@ describe('Admin Hub routes and pages (canonical edge contract)', () => {
           data: {
             edge: updated,
             persistentCredential: {
-              edgeId,
-              credentialSecret: unblockSecret,
-              version: updated.persistentCredentialVersion,
+              edgeId: updated._id,
+              credentialSecret: 'secret',
+              version: updated.persistentCredentialVersion || 1,
               issuedAt: '2026-03-29T10:30:00.000Z',
-              instructions: 'Use this secret as the edge runtime persistent credential.',
+              instructions: 'Use this secret.',
             },
           },
         })
@@ -435,7 +401,6 @@ describe('Admin Hub routes and pages (canonical edge contract)', () => {
     )
 
     const user = userEvent.setup()
-    stubClipboard(writeText)
     renderAdminRoute('/admin/edge')
 
     expect(await screen.findByRole('heading', { name: 'Объекты' })).toBeInTheDocument()
@@ -444,74 +409,23 @@ describe('Admin Hub routes and pages (canonical edge contract)', () => {
     await user.type(screen.getByLabelText('Название'), 'New Edge')
     await user.click(screen.getByRole('button', { name: 'Зарегистрировать' }))
 
-    expect(await screen.findByRole('heading', { name: 'Одноразовый постоянный ключ' })).toBeInTheDocument()
-    expect(screen.getByText(registrationSecret)).toBeInTheDocument()
-    const registrationInstallerJson = screen.getByRole('textbox', { name: 'JSON установщика' })
-    expect((registrationInstallerJson as HTMLTextAreaElement).value).toContain(
-      `"credentialSecret": "${registrationSecret}"`,
-    )
-    expect((registrationInstallerJson as HTMLTextAreaElement).value).toContain('"edgeId": "edge-new"')
-    expect((registrationInstallerJson as HTMLTextAreaElement).value).toContain('"version": 1')
-
-    await user.click(await screen.findByRole('button', { name: 'Скопировать JSON установщика' }))
-    expect(
-      await screen.findByText('Не удалось скопировать. Выделите и скопируйте JSON установщика вручную.'),
-    ).toBeInTheDocument()
-    await waitFor(() => {
-      expect(writeText).toHaveBeenCalledWith(
-        expect.stringContaining(`"credentialSecret": "${registrationSecret}"`),
-      )
-    })
-    expect(JSON.stringify(localStorage)).not.toContain(registrationSecret)
-    expect(JSON.stringify(sessionStorage)).not.toContain(registrationSecret)
-
     const newRow = await screen.findByText('New Edge')
-    expect(within(newRow.closest('tr') as HTMLTableRowElement).getByText('v1')).toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Скрыть секрет' }))
-    await waitFor(() => {
-      expect(screen.queryByText(registrationSecret)).not.toBeInTheDocument()
-      expect(screen.queryByDisplayValue((value) => value.includes(registrationSecret))).not.toBeInTheDocument()
-    })
-
-    await user.click(
-      within(screen.getByText('New Edge').closest('tr') as HTMLTableRowElement).getByRole('button', {
-        name: 'Ротировать ключ',
-      }),
-    )
-    expect(await screen.findByText(rotateSecret)).toBeInTheDocument()
-    const rotateInstallerJson = screen.getByRole('textbox', { name: 'JSON установщика' })
-    expect((rotateInstallerJson as HTMLTextAreaElement).value).toContain(
-      `"credentialSecret": "${rotateSecret}"`,
-    )
-    expect(screen.queryByText(registrationSecret)).not.toBeInTheDocument()
-    expect(screen.queryByDisplayValue((value) => value.includes(registrationSecret))).not.toBeInTheDocument()
-
-    await user.click(screen.getByRole('button', { name: 'Обновить' }))
-    await waitFor(() => {
-      expect(screen.queryByText(rotateSecret)).not.toBeInTheDocument()
-      expect(screen.queryByDisplayValue((value) => value.includes(rotateSecret))).not.toBeInTheDocument()
-    })
-
-    await user.click(
-      within(screen.getByText('New Edge').closest('tr') as HTMLTableRowElement).getByRole('button', {
-        name: 'Ротировать ключ',
-      }),
-    )
-    expect(await screen.findByText(rotateSecret)).toBeInTheDocument()
-    expect(screen.queryByText(registrationSecret)).not.toBeInTheDocument()
+    expect(newRow).toBeInTheDocument()
+    expect(screen.queryByRole('heading', { name: 'Одноразовый постоянный ключ' })).not.toBeInTheDocument()
 
     await user.click(
       within(screen.getByText('Blocked Edge').closest('tr') as HTMLTableRowElement).getByRole('button', {
         name: 'Разблокировать объект',
       }),
     )
-    expect(await screen.findByText(unblockSecret)).toBeInTheDocument()
-    expect((screen.getByRole('textbox', { name: 'JSON установщика' }) as HTMLTextAreaElement).value).toContain(
-      `"credentialSecret": "${unblockSecret}"`,
-    )
-    expect(screen.queryByText(rotateSecret)).not.toBeInTheDocument()
-    expect(screen.queryByDisplayValue((value) => value.includes(rotateSecret))).not.toBeInTheDocument()
+    
+    await waitFor(() => {
+      expect(within(screen.getByText('Blocked Edge').closest('tr') as HTMLTableRowElement).queryByRole('button', {
+        name: 'Разблокировать объект',
+      })).not.toBeInTheDocument()
+    })
+    
+    expect(screen.queryByRole('heading', { name: 'Одноразовый постоянный ключ' })).not.toBeInTheDocument()
   })
 
   it('renders canonical lifecycle controls and removes onboarding-only actions', async () => {
