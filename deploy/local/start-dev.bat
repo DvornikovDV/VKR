@@ -14,22 +14,23 @@ set INFRA_TOKEN=dev_infra_token
 set CLOUD_URL=http://127.0.0.1:4000
 
 echo Starting Cloud Server...
-start "Cloud Server" cmd /c "cd /d %REPO_ROOT%\cloud_server && npm run dev"
+start /B "Cloud Server" cmd /c "cd /d %REPO_ROOT%\cloud_server && npm run dev > cloud.log 2>&1"
 
 echo Waiting for Cloud Server to listen on port 4000...
 :loop
-powershell -Command "$tcp = New-Object System.Net.Sockets.TcpClient; try { $tcp.Connect('127.0.0.1', 4000); exit 0 } catch { exit 1 } finally { $tcp.Dispose() }" >nul 2>&1
+powershell -Command "& { $tcp = New-Object System.Net.Sockets.TcpClient; try { $tcp.Connect('127.0.0.1', 4000); exit 0 } catch { exit 1 } finally { if ($tcp) { $tcp.Dispose() } } }" >nul 2>&1
 if %errorlevel% neq 0 (
-    timeout /t 1 >nul
+    powershell -Command "Start-Sleep -Seconds 1"
     goto loop
 )
 echo Cloud Server is up!
 
 echo Starting Edge Server...
-start "Edge Server" cmd /c "cd /d %REPO_ROOT%\edge_server\go_core && go run ./cmd/edge-runtime"
+start /B "Edge Server" cmd /c "cd /d %REPO_ROOT%\edge_server\go_core && go run ./cmd/edge-runtime > edge.log 2>&1"
 
 echo Starting Client...
-start "Client" cmd /c "cd /d %REPO_ROOT%\client && npm run dev"
+start /B "Client" cmd /c "cd /d %REPO_ROOT%\client && npm run dev > client.log 2>&1"
 
 echo All services started locally!
+powershell -Command "Start-Sleep -Seconds 3600"
 endlocal

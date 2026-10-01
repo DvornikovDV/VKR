@@ -1,0 +1,17 @@
+[Unit]
+Description=VKR SCADA Cloud Server
+After=network.target
+
+[Service]
+Type=simple
+User=vkr
+WorkingDirectory=/opt/vkr/cloud
+Environment=NODE_ENV=production
+Environment=HOST=127.0.0.1
+Environment=PORT=4000
+EnvironmentFile=/opt/vkr/cloud/.env
+ExecStart=/usr/bin/node dist/main.js
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target

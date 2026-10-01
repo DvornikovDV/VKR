@@ -161,5 +161,5 @@ export interface EdgeSessionTokenPayload {
 
 export function generateEdgeSessionToken(edgeId: string, expiresIn = '5m'): string {
     const payload: EdgeSessionTokenPayload = { edgeId };
-    return jwt.sign(payload, ENV.JWT_SECRET, { expiresIn });
+    return jwt.sign(payload, ENV.JWT_SECRET, { expiresIn: expiresIn as any });
 }

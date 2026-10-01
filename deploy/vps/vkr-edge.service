@@ -1,0 +1,15 @@
+[Unit]
+Description=VKR SCADA Edge Server
+After=network.target vkr-cloud.service
+Requires=vkr-cloud.service
+
+[Service]
+Type=simple
+User=vkr
+WorkingDirectory=/opt/vkr/edge
+EnvironmentFile=/opt/vkr/edge/.env
+ExecStart=/opt/vkr/edge/vkr-edge
+Restart=on-failure
+
+[Install]
+WantedBy=multi-user.target
