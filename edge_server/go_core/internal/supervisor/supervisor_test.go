@@ -3,11 +3,15 @@ package supervisor_test
 import (
 	"context"
 	"encoding/json"
+	"io"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 	"testing"
 	"time"
+
+	"gopkg.in/yaml.v3"
 
 	"edge_server/go_core/internal/cloud"
 	"edge_server/go_core/internal/config"
@@ -358,5 +362,102 @@ func TestSupervisor_InternalStopAPI(t *testing.T) {
 
 	if !spawnerCancelCalled {
 		t.Errorf("Expected spawner cancel to be called")
+	}
+}
+
+func TestSupervisor_InternalApplyAPI(t *testing.T) {
+	os.Setenv("SUPERVISOR_INTERNAL_PORT", "18082")
+	defer os.Unsetenv("SUPERVISOR_INTERNAL_PORT")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	mockCloud := &mockCloudClient{
+		resp: &supervisor.NodeConfigsResponseDTO{
+			Tokens: map[string]string{"edge-1": "token-1"},
+		},
+	}
+
+	spawnerCancelCalled := false
+	spawnerCalledCount := 0
+	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error) {
+		spawnerCalledCount++
+		return func() {
+			spawnerCancelCalled = true
+		}, nil
+	}
+
+	sup := supervisor.New(mockCloud, "vps-1", "secret", spawner)
+	err := sup.Start(ctx)
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer sup.Stop()
+
+	time.Sleep(100 * time.Millisecond)
+
+	cfg := config.Config{
+		Runtime: config.RuntimeConfig{
+			EdgeID:   "edge-1",
+			StateDir: t.TempDir(),
+		},
+		Cloud: config.CloudConfig{
+			URL:              "http://mock",
+			Namespace:        "/edge",
+			ConnectTimeoutMs: 5000,
+			Reconnect: config.ReconnectConfig{
+				BaseDelayMs: 100,
+				MaxDelayMs:  1000,
+			},
+		},
+		Batch: config.BatchConfig{
+			IntervalMs:  10,
+			MaxReadings: 100,
+		},
+		Sources: []config.PollingSourceDefinition{
+			{
+				SourceID:       "src-1",
+				AdapterKind:    "mock1",
+				Enabled:        true,
+				PollIntervalMs: 10,
+				Devices: []config.LocalDeviceDefinition{
+					{
+						DeviceID: "dev-1",
+						Metrics: []config.MetricDefinition{
+							{Metric: "val", ValueType: "number", Mapping: map[string]any{"address": 0, "registerType": "holding"}},
+						},
+					},
+				},
+			},
+		},
+	}
+	cfgRaw, err := yaml.Marshal(cfg)
+	if err != nil {
+		t.Fatalf("Failed to marshal config: %v", err)
+	}
+
+	req, err := http.NewRequest(http.MethodPost, "http://localhost:18082/api/internal/supervisor/apply/edge-1", strings.NewReader(string(cfgRaw)))
+	if err != nil {
+		t.Fatalf("Failed to create request: %v", err)
+	}
+	req.Header.Set("X-Session-Token", "token-1")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("Failed to make request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		b, _ := io.ReadAll(resp.Body)
+		t.Errorf("Expected status OK, got %d. Body: %s", resp.StatusCode, string(b))
+	}
+
+	if spawnerCalledCount != 1 {
+		t.Errorf("Expected spawner to be called 1 time, got %d", spawnerCalledCount)
+	}
+	
+	if spawnerCancelCalled {
+		t.Logf("Spawner cancel was called")
 	}
 }

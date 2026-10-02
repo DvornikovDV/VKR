@@ -3,10 +3,13 @@ package supervisor
 import (
 	"context"
 	"fmt"
+	"io"
 	"log"
 	"net/http"
 	"os"
 	"sync"
+
+	"edge_server/go_core/internal/edgeconfig"
 )
 
 type ProcessSpawner func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error)
@@ -81,6 +84,51 @@ func (s *Supervisor) Start(ctx context.Context) error {
 		} else {
 			http.Error(w, "edgeId not found", http.StatusNotFound)
 		}
+	})
+
+	mux.HandleFunc("POST /api/internal/supervisor/apply/{edgeId}", func(w http.ResponseWriter, r *http.Request) {
+		edgeID := r.PathValue("edgeId")
+		if edgeID == "" {
+			http.Error(w, "missing edgeId", http.StatusBadRequest)
+			return
+		}
+
+		body, err := io.ReadAll(r.Body)
+		if err != nil {
+			http.Error(w, "failed to read body", http.StatusBadRequest)
+			return
+		}
+
+		if _, err := edgeconfig.ValidateConfig(body); err != nil {
+			http.Error(w, err.Error(), http.StatusBadRequest)
+			return
+		}
+
+		token := r.Header.Get("X-Session-Token")
+		if token == "" {
+			http.Error(w, "missing X-Session-Token header", http.StatusBadRequest)
+			return
+		}
+
+		s.mu.Lock()
+		defer s.mu.Unlock()
+
+		if cancel, ok := s.cancels[edgeID]; ok {
+			cancel()
+			delete(s.cancels, edgeID)
+			log.Printf("supervisor: stopped existing process for edgeId %q", edgeID)
+		}
+
+		// Launch the new process using context.Background() so it outlives the HTTP request
+		cancelFunc, err := s.spawner(context.Background(), body, edgeID, token)
+		if err != nil {
+			http.Error(w, fmt.Sprintf("failed to spawn: %v", err), http.StatusInternalServerError)
+			return
+		}
+
+		s.cancels[edgeID] = cancelFunc
+		log.Printf("supervisor: spawned process for edgeId %q via apply", edgeID)
+		w.WriteHeader(http.StatusOK)
 	})
 
 	s.internalServer = &http.Server{
