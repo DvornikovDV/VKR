@@ -6,7 +6,12 @@
     "type": "module",
     "scripts": {
         "start": "node constructor/server/server.js",
-        "dev": "node --watch constructor/server/server.js"
+        "dev:constructor": "node --watch constructor/server/server.js",
+        "setup:env": "node -e \"require('fs').copyFileSync('deploy/local/.env.dev', 'cloud_server/.env')\"",
+        "dev:cloud": "npm --prefix cloud_server run dev",
+        "dev:client": "npm --prefix client run dev",
+        "dev:edge": "wait-on tcp:127.0.0.1:4000 && cd edge_server/go_core && cross-env VPS_NODE_ID=edge-node-01 INFRA_TOKEN=dev_infra_token CLOUD_URL=http://127.0.0.1:4000 go run ./cmd/edge-runtime",
+        "dev": "npm run setup:env && concurrently \"npm run dev:cloud\" \"npm run dev:client\" \"npm run dev:edge\""
     },
     "keywords": [
         "scada",
@@ -34,7 +39,10 @@
     "homepage": "https://github.com/DvornikovDV/VKR#readme",
     "devDependencies": {
         "@eslint/js": "^10.0.1",
+        "concurrently": "^10.0.5",
+        "cross-env": "^10.1.0",
         "eslint": "^10.0.2",
-        "globals": "^17.3.0"
+        "globals": "^17.3.0",
+        "wait-on": "^9.5.1"
     }
 }
