@@ -487,6 +487,10 @@ export async function unblockEdgeServer(
   return normalizeEdgeCredentialDisclosureResponse(response)
 }
 
+export async function deleteEdgeServer(edgeId: string): Promise<void> {
+  await apiClient.delete<unknown>(`/admin/edge-servers/${edgeId}`)
+}
+
 export async function getEdgeServerPingSnapshot(edgeId: string): Promise<EdgePingSnapshot> {
   const response = await apiClient.get<unknown>(`/edge-servers/${edgeId}/ping`)
   return normalizeEdgePingSnapshot(response)

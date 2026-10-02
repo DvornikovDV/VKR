@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useState } from 'react'
 import {
   bindEdgeServer,
   blockAdminEdgeServer,
+  deleteEdgeServer,
   getAdminEdgeFleet,
   registerAdminEdgeServer,
   revokeEdgeServerAccess,
@@ -119,6 +120,10 @@ export function EdgeFleetPage() {
   const [revokeEdgeId, setRevokeEdgeId] = useState<string>('')
   const [revokeUserId, setRevokeUserId] = useState<string>('')
   const [isRevoking, setIsRevoking] = useState(false)
+
+  const [deleteOpen, setDeleteOpen] = useState(false)
+  const [deleteEdgeId, setDeleteEdgeId] = useState<string>('')
+  const [isDeleting, setIsDeleting] = useState(false)
 
   const [configuredEdgeId, setConfiguredEdgeId] = useState<string | null>(null)
   const configuredEdge = useMemo(
@@ -294,6 +299,33 @@ export function EdgeFleetPage() {
     }
   }
 
+  function openDeleteModal(edgeId: string) {
+    setDeleteEdgeId(edgeId)
+    setDeleteOpen(true)
+  }
+
+  async function handleDeleteSubmit(event: React.FormEvent<HTMLFormElement>) {
+    event.preventDefault()
+    
+    if (isDeleting || !deleteEdgeId) {
+      return
+    }
+
+    setError(null)
+    setIsDeleting(true)
+
+    try {
+      await deleteEdgeServer(deleteEdgeId)
+      setEdgeServers((prev) => prev.filter((edge) => edge._id !== deleteEdgeId))
+      setDeleteOpen(false)
+      setDeleteEdgeId('')
+    } catch (deleteError) {
+      setError(normalizeError(deleteError, 'Не удалось удалить объект.'))
+    } finally {
+      setIsDeleting(false)
+    }
+  }
+
   function getEdgeAvailabilitySnapshot(edge: CanonicalAdminEdgeServer) {
     const snapshot = getSnapshot(edge._id)
     if (snapshot.online === null) {
@@ -465,6 +497,14 @@ export function EdgeFleetPage() {
                         >
                           Удалить доступ пользователя
                         </button>
+                        <button
+                          type="button"
+                          onClick={() => openDeleteModal(edge._id)}
+                          disabled={Boolean(credentialActionEdgeId)}
+                          className="rounded-md border border-[var(--color-danger)]/40 px-2 py-1.5 text-xs text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10 disabled:cursor-not-allowed disabled:opacity-50"
+                        >
+                          Удалить
+                        </button>
                       </div>
                     </td>
                   </tr>
@@ -617,6 +657,39 @@ export function EdgeFleetPage() {
                   className="rounded-md border border-[var(--color-danger)]/40 px-3 py-2 text-sm text-[var(--color-danger)] hover:bg-[var(--color-danger)]/10 disabled:opacity-60"
                 >
                   {isRevoking ? 'Отзыв...' : 'Отозвать'}
+                </button>
+              </div>
+            </form>
+          </div>
+        </div>
+      )}
+
+      {deleteOpen && (
+        <div className="fixed inset-0 z-50 flex items-center justify-center bg-black/60 p-4">
+          <div className="w-full max-w-md rounded-lg border border-[var(--color-surface-border)] bg-[var(--color-surface-100)] p-4">
+            <h2 className="text-base font-semibold text-white">Удалить объект</h2>
+            <p className="mt-1 text-sm text-[#94a3b8]">
+              Вы уверены, что хотите безвозвратно удалить этот объект? Это действие удалит все связанные данные (конфигурации, привязки) и не может быть отменено.
+            </p>
+
+            <form className="mt-4 space-y-3" onSubmit={(event) => void handleDeleteSubmit(event)}>
+              <div className="flex justify-end gap-2 mt-4">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setDeleteOpen(false)
+                    setDeleteEdgeId('')
+                  }}
+                  className="rounded-md border border-[var(--color-surface-border)] px-3 py-2 text-sm text-white hover:bg-[var(--color-surface-200)]"
+                >
+                  Отмена
+                </button>
+                <button
+                  type="submit"
+                  disabled={isDeleting}
+                  className="rounded-md bg-[var(--color-danger)] px-3 py-2 text-sm text-white hover:bg-[var(--color-danger)]/80 disabled:opacity-60"
+                >
+                  {isDeleting ? 'Удаление...' : 'Удалить'}
                 </button>
               </div>
             </form>

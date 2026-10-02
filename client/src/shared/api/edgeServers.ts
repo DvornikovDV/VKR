@@ -11,6 +11,7 @@ export {
   unblockEdgeServer,
   submitEdgeConfiguration,
   getEdgeConfigurationOperation,
+  deleteEdgeServer,
 } from './edgeServersCanonical'
 
 export type {
