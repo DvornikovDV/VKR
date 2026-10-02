@@ -4,6 +4,8 @@ import (
 	"context"
 	"fmt"
 	"log"
+	"net/http"
+	"os"
 	"sync"
 )
 
@@ -16,7 +18,8 @@ type Supervisor struct {
 	infraToken  string
 	spawner     ProcessSpawner
 
-	cancels map[string]context.CancelFunc
+	internalServer *http.Server
+	cancels        map[string]context.CancelFunc
 }
 
 func New(cloudClient CloudClient, vpsNodeID, infraToken string, spawner ProcessSpawner) *Supervisor {
@@ -55,12 +58,55 @@ func (s *Supervisor) Start(ctx context.Context) error {
 		log.Printf("supervisor: spawned process for edgeId %q", cfgDTO.EdgeID)
 	}
 
+	port := os.Getenv("SUPERVISOR_INTERNAL_PORT")
+	if port == "" {
+		port = "8081"
+	}
+
+	mux := http.NewServeMux()
+	mux.HandleFunc("DELETE /api/internal/supervisor/stop/{edgeId}", func(w http.ResponseWriter, r *http.Request) {
+		edgeID := r.PathValue("edgeId")
+		if edgeID == "" {
+			http.Error(w, "missing edgeId", http.StatusBadRequest)
+			return
+		}
+
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if cancel, ok := s.cancels[edgeID]; ok {
+			cancel()
+			delete(s.cancels, edgeID)
+			log.Printf("supervisor: stopped process for edgeId %q via internal API", edgeID)
+			w.WriteHeader(http.StatusOK)
+		} else {
+			http.Error(w, "edgeId not found", http.StatusNotFound)
+		}
+	})
+
+	s.internalServer = &http.Server{
+		Addr:    ":" + port,
+		Handler: mux,
+	}
+
+	go func() {
+		log.Printf("supervisor: starting internal API on %s", s.internalServer.Addr)
+		if err := s.internalServer.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+			log.Printf("supervisor: internal API server error: %v", err)
+		}
+	}()
+
 	return nil
 }
 
 func (s *Supervisor) Stop() error {
 	s.mu.Lock()
 	defer s.mu.Unlock()
+
+	if s.internalServer != nil {
+		if err := s.internalServer.Close(); err != nil {
+			log.Printf("supervisor: error closing internal API: %v", err)
+		}
+	}
 
 	for edgeID, cancel := range s.cancels {
 		cancel()

@@ -91,4 +91,10 @@ export const ENV = {
 
     /** Infrastructure token for internal API access */
     INFRA_TOKEN: optional_trimmed_string('INFRA_TOKEN'),
+
+    /** Internal URL of the Supervisor for cross-module communication */
+    SUPERVISOR_INTERNAL_URL: optional_trimmed_string('SUPERVISOR_INTERNAL_URL'),
+
+    /** Internal HTTP port for the Edge Supervisor */
+    SUPERVISOR_INTERNAL_PORT: optional_int('SUPERVISOR_INTERNAL_PORT', 8081),
 } as const;

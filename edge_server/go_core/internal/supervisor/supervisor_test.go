@@ -3,6 +3,8 @@ package supervisor_test
 import (
 	"context"
 	"encoding/json"
+	"net/http"
+	"os"
 	"sync"
 	"testing"
 	"time"
@@ -303,4 +305,58 @@ func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
 		}
 	}
 	tr2.mu.Unlock()
+}
+
+func TestSupervisor_InternalStopAPI(t *testing.T) {
+	os.Setenv("SUPERVISOR_INTERNAL_PORT", "18081")
+	defer os.Unsetenv("SUPERVISOR_INTERNAL_PORT")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	cloudResp := &supervisor.NodeConfigsResponseDTO{
+		Configs: []supervisor.EdgeConfigDTO{
+			{NodeID: "vps-1", EdgeID: "edge-1", Config: []byte("{}")},
+		},
+		Tokens: map[string]string{
+			"edge-1": "token-1",
+		},
+	}
+
+	mockCloud := &mockCloudClient{resp: cloudResp}
+
+	spawnerCancelCalled := false
+	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error) {
+		return func() {
+			spawnerCancelCalled = true
+		}, nil
+	}
+
+	sup := supervisor.New(mockCloud, "vps-1", "secret", spawner)
+	err := sup.Start(ctx)
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer sup.Stop()
+
+	time.Sleep(100 * time.Millisecond)
+
+	req, err := http.NewRequest(http.MethodDelete, "http://localhost:18081/api/internal/supervisor/stop/edge-1", nil)
+	if err != nil {
+		t.Fatalf("Failed to create request: %v", err)
+	}
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("Failed to make request: %v", err)
+	}
+	defer resp.Body.Close()
+
+	if resp.StatusCode != http.StatusOK {
+		t.Errorf("Expected status OK, got %d", resp.StatusCode)
+	}
+
+	if !spawnerCancelCalled {
+		t.Errorf("Expected spawner cancel to be called")
+	}
 }
