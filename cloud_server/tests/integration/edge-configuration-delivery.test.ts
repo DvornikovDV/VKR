@@ -1,4 +1,4 @@
-import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach } from 'vitest';
+import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import { app } from '../../src/app';
 import { connectDatabase, disconnectDatabase } from '../../src/database/mongoose';
@@ -66,59 +66,37 @@ describe('Edge Configuration Delivery API', () => {
         expect(response.status).toBe(403);
     });
 
-    it('processes a valid configuration through validation and staging', async () => {
-        const edgeSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
-            edgeId,
-            credentialSecret,
-        });
+    it('processes a valid configuration through validation', async () => {
+        vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            json: async () => ({})
+        } as any);
 
         const validYaml = `
 runtime:
   edgeId: ${edgeId}
 `;
 
-        const submitPromise = fetch(`${socketBaseUrl}/api/admin/edge-servers/${edgeId}/config`, {
-            method: 'PUT',
-            headers: {
-                'Authorization': `Bearer ${adminToken}`,
-                'Idempotency-Key': 'test-key-valid',
-                'Content-Type': 'text/plain',
-            },
-            body: validYaml,
-        });
-
-        // Edge receives validation request
-        const validateRequest = await waitForEvent<any>(edgeSocket, 'config_validate_request');
-        expect(validateRequest.edgeId).toBe(edgeId);
-        expect(validateRequest.payload).toBe(validYaml);
-
-        // Edge sends validation success
-        edgeSocket.emit('config_validate_result', {
-            operationId: validateRequest.operationId,
-            edgeId: edgeId,
-            revision: validateRequest.revision,
-            success: true,
-        });
-
-        // Edge receives staging request
-        const stageRequest = await waitForEvent<any>(edgeSocket, 'config_stage_request');
-        expect(stageRequest.operationId).toBe(validateRequest.operationId);
-
-        // Edge sends staging success
-        edgeSocket.emit('config_stage_result', {
-            operationId: stageRequest.operationId,
-            edgeId: edgeId,
-            revision: stageRequest.revision,
-            success: true,
-        });
+        const submitPromise = request(app)
+            .put(`/api/admin/edge-servers/${edgeId}/config`)
+            .set('Authorization', `Bearer ${adminToken}`)
+            .set('Idempotency-Key', 'test-key-valid')
+            .set('Content-Type', 'text/plain')
+            .send(validYaml);
 
         const response = await submitPromise;
+        expect(global.fetch).toHaveBeenCalledWith(
+            expect.stringContaining(`/api/internal/supervisor/apply/${edgeId}`),
+            expect.objectContaining({ method: 'POST', body: validYaml })
+        );
         
         expect([200, 202]).toContain(response.status);
+        expect(response.body.status).toBe('stored'); // Transitioned to stored
 
         // Check status route
         const statusResponse = await request(app)
-            .get(`/api/admin/edge-servers/${edgeId}/config/operations/${validateRequest.operationId}`)
+            .get(`/api/admin/edge-servers/${edgeId}/config/operations/${response.body.operationId}`)
             .set('Authorization', `Bearer ${adminToken}`);
         
         expect(statusResponse.status).toBe(200);
@@ -126,48 +104,27 @@ runtime:
     });
 
     it('leaves accepted and staged configuration unchanged on validation failure', async () => {
-        const edgeSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
-            edgeId,
-            credentialSecret,
-        });
-
         const validYaml = `
 runtime:
   edgeId: ${edgeId}
 # initial valid setup
 `;
-        const initialSubmit = fetch(`${socketBaseUrl}/api/admin/edge-servers/${edgeId}/config`, {
-            method: 'PUT',
-            headers: {
-                'Authorization': `Bearer ${adminToken}`,
-                'Idempotency-Key': 'test-key-initial',
-                'Content-Type': 'text/plain',
-            },
-            body: validYaml,
-        });
+        
+        vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+            ok: true,
+            status: 200,
+            json: async () => ({})
+        } as any);
 
-        const validateReq = await waitForEvent<any>(edgeSocket, 'config_validate_request');
-        edgeSocket.emit('config_validate_result', {
-            operationId: validateReq.operationId,
-            edgeId: edgeId,
-            revision: validateReq.revision,
-            success: true,
-        });
+        const initialSubmitResponse = await request(app)
+            .put(`/api/admin/edge-servers/${edgeId}/config`)
+            .set('Authorization', `Bearer ${adminToken}`)
+            .set('Idempotency-Key', 'test-key-initial')
+            .set('Content-Type', 'text/plain')
+            .send(validYaml);
 
-        const stageReq = await waitForEvent<any>(edgeSocket, 'config_stage_request');
-        edgeSocket.emit('config_stage_result', {
-            operationId: stageReq.operationId,
-            edgeId: edgeId,
-            revision: stageReq.revision,
-            success: true,
-        });
-        await initialSubmit;
-
-        edgeSocket.emit('config_applied', {
-            edgeId: edgeId,
-            revision: stageReq.revision,
-        });
-
+        expect(initialSubmitResponse.status).toBe(200);
+        
         // wait briefly for the applied status to settle in DB
         await new Promise(resolve => setTimeout(resolve, 300));
 
@@ -177,42 +134,24 @@ runtime:
 # some invalid stuff that edge rejects
 `;
 
-        const submitPromise = fetch(`${socketBaseUrl}/api/admin/edge-servers/${edgeId}/config`, {
-            method: 'PUT',
-            headers: {
-                'Authorization': `Bearer ${adminToken}`,
-                'Idempotency-Key': 'test-key-invalid',
-                'Content-Type': 'text/plain',
-            },
-            body: invalidYaml,
-        });
+        vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+            ok: false,
+            status: 400,
+            json: async () => ({ error: 'Invalid YAML' })
+        } as any);
 
-        const validateRequest = await waitForEvent<any>(edgeSocket, 'config_validate_request');
-
-        // Edge sends validation failure
-        edgeSocket.emit('config_validate_result', {
-            operationId: validateRequest.operationId,
-            edgeId: edgeId,
-            revision: validateRequest.revision,
-            success: false,
-            error: 'Invalid YAML',
-        });
+        const submitPromise = request(app)
+            .put(`/api/admin/edge-servers/${edgeId}/config`)
+            .set('Authorization', `Bearer ${adminToken}`)
+            .set('Idempotency-Key', 'test-key-invalid')
+            .set('Content-Type', 'text/plain')
+            .send(invalidYaml);
 
         const response = await submitPromise;
         
         expect(response.status).toBe(400);
-        const body = await response.json();
-        expect(body.status).toBe('validation_failed');
+        expect(response.body.error).toBe('Invalid YAML');
         
-        // Expect no stage request
-        let stageRequested = false;
-        edgeSocket.on('config_stage_request', () => {
-            stageRequested = true;
-        });
-
-        await new Promise(resolve => setTimeout(resolve, 500));
-        expect(stageRequested).toBe(false);
-
         // Verify accepted configuration is unchanged
         const acceptedConfig = await EdgeConfiguration.findOne({ 
             edgeId, 
@@ -221,6 +160,5 @@ runtime:
 
         expect(acceptedConfig).not.toBeNull();
         expect(acceptedConfig!.payload).toBe(validYaml);
-        expect(acceptedConfig!.revision).toBe(parseInt(validateReq.revision, 10));
     });
 });
