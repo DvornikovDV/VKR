@@ -461,3 +461,99 @@ func TestSupervisor_InternalApplyAPI(t *testing.T) {
 		t.Logf("Spawner cancel was called")
 	}
 }
+
+func TestSupervisor_InternalApplyAPI_Negative(t *testing.T) {
+	os.Setenv("SUPERVISOR_INTERNAL_PORT", "18083")
+	defer os.Unsetenv("SUPERVISOR_INTERNAL_PORT")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	mockCloud := &mockCloudClient{
+		resp: &supervisor.NodeConfigsResponseDTO{
+			Tokens: map[string]string{"edge-1": "token-1"},
+		},
+	}
+
+	spawnerCalledCount := 0
+	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error) {
+		spawnerCalledCount++
+		return func() {}, nil
+	}
+
+	sup := supervisor.New(mockCloud, "vps-1", "secret", spawner)
+	err := sup.Start(ctx)
+	if err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer sup.Stop()
+
+	time.Sleep(100 * time.Millisecond)
+
+	t.Run("MissingToken", func(t *testing.T) {
+		cfg := config.Config{
+			Runtime: config.RuntimeConfig{
+				EdgeID:   "edge-1",
+				StateDir: t.TempDir(),
+			},
+			Cloud: config.CloudConfig{
+				URL:              "http://mock",
+				Namespace:        "/edge",
+				ConnectTimeoutMs: 5000,
+				Reconnect: config.ReconnectConfig{
+					BaseDelayMs: 100,
+					MaxDelayMs:  1000,
+				},
+			},
+			Batch: config.BatchConfig{
+				IntervalMs:  10,
+				MaxReadings: 100,
+			},
+			Sources: []config.PollingSourceDefinition{},
+		}
+		cfgRaw, err := yaml.Marshal(cfg)
+		if err != nil {
+			t.Fatalf("Failed to marshal config: %v", err)
+		}
+
+		req, err := http.NewRequest(http.MethodPost, "http://localhost:18083/api/internal/supervisor/apply/edge-1", strings.NewReader(string(cfgRaw)))
+		if err != nil {
+			t.Fatalf("Failed to create request: %v", err)
+		}
+		// Intentionally omitting X-Session-Token header
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("Failed to make request: %v", err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusBadRequest {
+			b, _ := io.ReadAll(resp.Body)
+			t.Errorf("Expected status Bad Request, got %d. Body: %s", resp.StatusCode, string(b))
+		}
+	})
+
+	t.Run("InvalidConfig", func(t *testing.T) {
+		req, err := http.NewRequest(http.MethodPost, "http://localhost:18083/api/internal/supervisor/apply/edge-1", strings.NewReader(`invalid yaml: - - -`))
+		if err != nil {
+			t.Fatalf("Failed to create request: %v", err)
+		}
+		req.Header.Set("X-Session-Token", "token-1")
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("Failed to make request: %v", err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusBadRequest {
+			b, _ := io.ReadAll(resp.Body)
+			t.Errorf("Expected status Bad Request, got %d. Body: %s", resp.StatusCode, string(b))
+		}
+	})
+
+	if spawnerCalledCount != 0 {
+		t.Errorf("Expected spawner not to be called, got %d", spawnerCalledCount)
+	}
+}
