@@ -17,7 +17,7 @@ const ModbusTCPKind = "modbus_tcp"
 type modbusTCPConnection struct {
 	host    string
 	port    uint16
-	unitID  uint8
+	slaveID uint8
 	timeout time.Duration
 }
 
@@ -82,7 +82,7 @@ func parseModbusTCPConnection(raw map[string]any) (modbusTCPConnection, error) {
 	if err != nil {
 		return modbusTCPConnection{}, err
 	}
-	unitID, err := requiredUintRange(raw, "unitId", "connection.unitId", 0, 255)
+	slaveID, err := requiredUintRange(raw, "slaveId", "connection.slaveId", 0, 255)
 	if err != nil {
 		return modbusTCPConnection{}, err
 	}
@@ -94,7 +94,7 @@ func parseModbusTCPConnection(raw map[string]any) (modbusTCPConnection, error) {
 	return modbusTCPConnection{
 		host:    strings.TrimSpace(host),
 		port:    uint16(port),
-		unitID:  uint8(unitID),
+		slaveID: uint8(slaveID),
 		timeout: time.Duration(timeoutMs) * time.Millisecond,
 	}, nil
 }
@@ -109,7 +109,7 @@ func newSimonvetterModbusTCPClient(connection modbusTCPConnection) (modbusRegist
 	if err != nil {
 		return nil, err
 	}
-	if err := client.SetUnitId(connection.unitID); err != nil {
+	if err := client.SetUnitId(connection.slaveID); err != nil {
 		return nil, err
 	}
 	return &simonvetterModbusClient{client: client}, nil

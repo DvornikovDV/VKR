@@ -78,7 +78,7 @@ sources:
     devices:
       - deviceId: dev1
         address:
-          unitId: 1
+          slaveId: 1
         metrics:
           - metric: m1
             valueType: number

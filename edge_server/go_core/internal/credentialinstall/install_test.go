@@ -377,7 +377,7 @@ sources:
     devices:
       - deviceId: "device-1"
         address:
-          unitId: 1
+          slaveId: 1
         metrics:
           - metric: "temperature"
             valueType: "number"

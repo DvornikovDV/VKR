@@ -9,18 +9,18 @@ import (
 )
 
 func TestParseModbusTCPConnectionValidatesFields(t *testing.T) {
-	valid := map[string]any{"host": "localhost", "port": 502, "unitId": 255, "timeoutMs": 1}
+	valid := map[string]any{"host": "localhost", "port": 502, "slaveId": 255, "timeoutMs": 1}
 	connection, err := parseModbusTCPConnection(valid)
 	if err != nil {
 		t.Fatalf("parse valid boundary values: %v", err)
 	}
-	if connection.host != "localhost" || connection.port != 502 || connection.unitID != 255 || connection.timeout != time.Millisecond {
+	if connection.host != "localhost" || connection.port != 502 || connection.slaveID != 255 || connection.timeout != time.Millisecond {
 		t.Fatalf("parsed TCP connection = %+v", connection)
 	}
 	maxDurationMs := uint64(^uint64(0)>>1) / uint64(time.Millisecond)
 	for _, boundary := range []map[string]any{
-		{"host": "localhost", "port": 1, "unitId": 0, "timeoutMs": 1},
-		{"host": "localhost", "port": 65535, "unitId": 255, "timeoutMs": maxDurationMs},
+		{"host": "localhost", "port": 1, "slaveId": 0, "timeoutMs": 1},
+		{"host": "localhost", "port": 65535, "slaveId": 255, "timeoutMs": maxDurationMs},
 	} {
 		if _, err := parseModbusTCPConnection(boundary); err != nil {
 			t.Fatalf("parse valid TCP boundary %+v: %v", boundary, err)
@@ -32,18 +32,18 @@ func TestParseModbusTCPConnectionValidatesFields(t *testing.T) {
 		values map[string]any
 		field  string
 	}{
-		{"missing host", map[string]any{"port": 502, "unitId": 1, "timeoutMs": 1}, "connection.host"},
-		{"blank host", map[string]any{"host": "  ", "port": 502, "unitId": 1, "timeoutMs": 1}, "connection.host"},
-		{"missing port", map[string]any{"host": "localhost", "unitId": 1, "timeoutMs": 1}, "connection.port"},
-		{"low port", map[string]any{"host": "localhost", "port": 0, "unitId": 1, "timeoutMs": 1}, "connection.port"},
-		{"high port", map[string]any{"host": "localhost", "port": 65536, "unitId": 1, "timeoutMs": 1}, "connection.port"},
-		{"fractional port", map[string]any{"host": "localhost", "port": 1.5, "unitId": 1, "timeoutMs": 1}, "connection.port"},
-		{"missing unit id", map[string]any{"host": "localhost", "port": 502, "timeoutMs": 1}, "connection.unitId"},
-		{"negative unit id", map[string]any{"host": "localhost", "port": 502, "unitId": -1, "timeoutMs": 1}, "connection.unitId"},
-		{"high unit id", map[string]any{"host": "localhost", "port": 502, "unitId": 256, "timeoutMs": 1}, "connection.unitId"},
-		{"missing timeout", map[string]any{"host": "localhost", "port": 502, "unitId": 1}, "connection.timeoutMs"},
-		{"zero timeout", map[string]any{"host": "localhost", "port": 502, "unitId": 1, "timeoutMs": 0}, "connection.timeoutMs"},
-		{"unrepresentable timeout", map[string]any{"host": "localhost", "port": 502, "unitId": 1, "timeoutMs": tooLong}, "connection.timeoutMs"},
+		{"missing host", map[string]any{"port": 502, "slaveId": 1, "timeoutMs": 1}, "connection.host"},
+		{"blank host", map[string]any{"host": "  ", "port": 502, "slaveId": 1, "timeoutMs": 1}, "connection.host"},
+		{"missing port", map[string]any{"host": "localhost", "slaveId": 1, "timeoutMs": 1}, "connection.port"},
+		{"low port", map[string]any{"host": "localhost", "port": 0, "slaveId": 1, "timeoutMs": 1}, "connection.port"},
+		{"high port", map[string]any{"host": "localhost", "port": 65536, "slaveId": 1, "timeoutMs": 1}, "connection.port"},
+		{"fractional port", map[string]any{"host": "localhost", "port": 1.5, "slaveId": 1, "timeoutMs": 1}, "connection.port"},
+		{"missing slave id", map[string]any{"host": "localhost", "port": 502, "timeoutMs": 1}, "connection.slaveId"},
+		{"negative slave id", map[string]any{"host": "localhost", "port": 502, "slaveId": -1, "timeoutMs": 1}, "connection.slaveId"},
+		{"high slave id", map[string]any{"host": "localhost", "port": 502, "slaveId": 256, "timeoutMs": 1}, "connection.slaveId"},
+		{"missing timeout", map[string]any{"host": "localhost", "port": 502, "slaveId": 1}, "connection.timeoutMs"},
+		{"zero timeout", map[string]any{"host": "localhost", "port": 502, "slaveId": 1, "timeoutMs": 0}, "connection.timeoutMs"},
+		{"unrepresentable timeout", map[string]any{"host": "localhost", "port": 502, "slaveId": 1, "timeoutMs": tooLong}, "connection.timeoutMs"},
 	}
 	for _, test := range cases {
 		t.Run(test.name, func(t *testing.T) {
@@ -65,7 +65,7 @@ func TestModbusTCPAdapterCloseStopsInitialReconnect(t *testing.T) {
 	adapter.reconnectPolicy.maxBackoff = 300 * time.Millisecond
 	definition := validModbusDefinition([]MetricDefinition{modbusMetric("value", "number", "holding", 1, nil)})
 	definition.AdapterKind = ModbusTCPKind
-	definition.Connection = map[string]any{"host": "localhost", "port": 502, "unitId": 1, "timeoutMs": 10}
+	definition.Connection = map[string]any{"host": "localhost", "port": 502, "slaveId": 1, "timeoutMs": 10}
 	if err := adapter.ApplyDefinition(definition, &captureModbusSink{}); err != nil {
 		t.Fatalf("apply valid source with unavailable endpoint: %v", err)
 	}

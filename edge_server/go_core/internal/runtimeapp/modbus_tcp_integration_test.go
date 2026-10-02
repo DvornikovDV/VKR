@@ -55,7 +55,7 @@ sources:
     connection:
       host: %q
       port: %d
-      unitId: %d
+      slaveId: %d
       timeoutMs: 200
     devices:
       - deviceId: tcp-reachable-device
@@ -85,7 +85,7 @@ sources:
     connection:
       host: %q
       port: %d
-      unitId: %d
+      slaveId: %d
       timeoutMs: 200
     devices:
       - deviceId: tcp-unavailable-device
@@ -108,7 +108,7 @@ sources:
             min: 0
             max: 1000
             reportedMetric: setpoint
-`, healthyHost, healthyPort, healthyServer.UnitID(), offlineHost, offlinePort, unavailableServer.UnitID())
+`, healthyHost, healthyPort, healthyServer.SlaveID(), offlineHost, offlinePort, unavailableServer.SlaveID())
 
 	cfg, err := config.Parse([]byte(rawConfig))
 	if err != nil {

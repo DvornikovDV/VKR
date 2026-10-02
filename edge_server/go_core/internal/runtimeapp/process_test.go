@@ -875,7 +875,7 @@ sources:
     devices:
       - deviceId: "pump-01"
         address:
-          unitId: 1
+          slaveId: 1
         metrics:
           - metric: "pressure"
             valueType: "number"
@@ -925,7 +925,7 @@ func runtimeConfigFixture(stateDir string) config.Config {
 					{
 						DeviceID: "pump-01",
 						Address: map[string]any{
-							"unitId": 1,
+							"slaveId": 1,
 						},
 						Metrics: []config.MetricDefinition{
 							{
@@ -1218,7 +1218,7 @@ func commandCapableRuntimeConfig(stateDir string) config.Config {
 				Devices: []config.LocalDeviceDefinition{
 					{
 						DeviceID: "pump-01",
-						Address:  map[string]any{"unitId": 1},
+						Address:  map[string]any{"slaveId": 1},
 						Metrics: []config.MetricDefinition{
 							{Metric: "status", ValueType: "boolean"},
 						},

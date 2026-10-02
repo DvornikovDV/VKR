@@ -17,7 +17,7 @@ type managedModbusTCPTestServer struct {
 	mu       sync.Mutex
 	listener net.Listener
 	address  string
-	unitID   uint8
+	slaveID  uint8
 	input    map[uint16]uint16
 	holding  map[uint16]uint16
 	writes   []modbusTCPTestWrite
@@ -40,15 +40,15 @@ func newManagedModbusTCPTestServer(t *testing.T, input, holding map[uint16]uint1
 	port, _ := strconv.Atoi(portText)
 	return &managedModbusTCPTestServer{
 		address: address,
-		unitID:  uint8(port % 256),
+		slaveID: uint8(port % 256),
 		input:   cloneModbusTCPTestRegisters(input),
 		holding: cloneModbusTCPTestRegisters(holding),
 		clients: make(map[net.Conn]struct{}),
 	}
 }
 
-func (s *managedModbusTCPTestServer) UnitID() uint8 {
-	return s.unitID
+func (s *managedModbusTCPTestServer) SlaveID() uint8 {
+	return s.slaveID
 }
 
 func reserveModbusTCPTestAddress() (string, error) {
@@ -259,7 +259,7 @@ func TestManagedModbusTCPTestServerServesRegisterReadsAndWriteEffects(t *testing
 	if err != nil {
 		t.Fatalf("create native Modbus TCP client: %v", err)
 	}
-	if err := client.SetUnitId(server.UnitID()); err != nil {
+	if err := client.SetUnitId(server.SlaveID()); err != nil {
 		t.Fatalf("set Modbus unit id: %v", err)
 	}
 	if err := client.Open(); err != nil {
