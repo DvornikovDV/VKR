@@ -122,5 +122,6 @@ apiRouter.patch('/admin/users/:id/status', authMiddleware, requireRole('ADMIN'),
 
 // ── Admin: Global Edge Fleet ─────────────────────────────────────────────
 apiRouter.get('/admin/edge-servers', authMiddleware, requireRole('ADMIN'), EdgeServersController.listAdminEdgeServers);
+apiRouter.delete('/admin/edge-servers/:edgeId', authMiddleware, requireRole('ADMIN'), EdgeServersController.deleteEdgeServer);
 
 export default apiRouter;

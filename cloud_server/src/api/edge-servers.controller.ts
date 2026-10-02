@@ -239,6 +239,21 @@ async function unblockEdgeServer(
     }
 }
 
+async function deleteEdgeServer(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction,
+): Promise<void> {
+    try {
+        const { userId: adminId } = requireUser(req);
+        const edgeId = requireEdgeId(req);
+        await EdgeServersService.deleteEdgeServer(edgeId, adminId);
+        res.status(200).json({ status: 'success' });
+    } catch (err) {
+        next(err);
+    }
+}
+
 export const EdgeServersController = {
     listEdgeServers,
     listAdminEdgeServers,
@@ -250,4 +265,5 @@ export const EdgeServersController = {
     rotateEdgeCredential,
     blockEdgeServer,
     unblockEdgeServer,
+    deleteEdgeServer,
 };

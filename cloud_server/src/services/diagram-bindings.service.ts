@@ -215,6 +215,15 @@ async function removeAllForDiagram(
     await DiagramBindings.deleteMany({ diagramId }).exec();
 }
 
+/**
+ * Deletes all DiagramBindings sets for an edge server.
+ * This is used for cascade deletion when an edge server is deleted.
+ */
+async function removeAllForEdgeServer(edgeServerIdStr: string): Promise<void> {
+    const edgeServerId = toObjectId(edgeServerIdStr, 'edgeServerId');
+    await DiagramBindings.deleteMany({ edgeServerId }).exec();
+}
+
 // ── Export ────────────────────────────────────────────────────────────────
 
-export const DiagramBindingsService = { listForDiagram, upsert, remove, removeAllForDiagram };
+export const DiagramBindingsService = { listForDiagram, upsert, remove, removeAllForDiagram, removeAllForEdgeServer };

@@ -11,6 +11,7 @@ process.env['JWT_SECRET'] = 'test_secret_that_is_definitely_long_enough_32chars'
 process.env['JWT_EXPIRES_IN'] = '1h';
 process.env['CORS_ORIGINS'] = 'http://localhost:3000';
 process.env['MAX_PRO_BINDINGS'] = '0';
+process.env['SUPERVISOR_INTERNAL_URL'] = 'http://localhost:8081';
 
 const mongoUri = process.env['MONGO_URI'] ?? '';
 if (!/(?:^|[/_-])test(?:s)?(?:$|\?)/i.test(mongoUri)) {

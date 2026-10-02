@@ -11,7 +11,11 @@ import {
 } from '../models/EdgeServer';
 import { Telemetry } from '../models/Telemetry';
 import { User } from '../models/User';
+import { EdgeConfig } from '../models/EdgeConfig';
+import { EdgeConfiguration } from '../models/EdgeConfiguration';
 import { AppError } from '../api/middlewares/error.middleware';
+import { DiagramBindingsService } from './diagram-bindings.service';
+import { ENV } from '../config/env';
 import type {
     AdminEdgeServerRecord,
     EdgeAvailabilityRecord,
@@ -764,6 +768,30 @@ async function storeLatestCapabilitiesCatalog(
     return updated.latestCapabilitiesCatalog;
 }
 
+async function deleteEdgeServer(edgeIdStr: string, adminIdStr: string): Promise<void> {
+    await ensureAdminExists(adminIdStr);
+    const edgeId = toObjectId(edgeIdStr, 'edgeId');
+    const edge = await EdgeServer.findById(edgeId).exec();
+
+    if (!edge) {
+        throw new AppError('Edge server not found', 404);
+    }
+
+    if (ENV.SUPERVISOR_INTERNAL_URL) {
+        try {
+            const controllerUrl = `${ENV.SUPERVISOR_INTERNAL_URL}/api/internal/supervisor/stop/${edgeIdStr}`;
+            await fetch(controllerUrl, { method: 'DELETE' });
+        } catch (err) {
+            console.warn(`[edge-servers] Failed to reach Supervisor to stop process for edge ${edgeIdStr}. Proceeding with DB cleanup. Error:`, err);
+        }
+    }
+
+    await EdgeServer.findByIdAndDelete(edgeId).exec();
+    await EdgeConfig.deleteMany({ edgeId }).exec();
+    await EdgeConfiguration.deleteMany({ edgeId }).exec();
+    await DiagramBindingsService.removeAllForEdgeServer(edgeIdStr);
+}
+
 export const EdgeServersService = {
     listForUser,
     listAll,
@@ -783,4 +811,5 @@ export const EdgeServersService = {
     mapEdgeToUserProjection,
     mapEdgeToTelemetryReadyProjection,
     mapEdgeToStatusProjection,
+    deleteEdgeServer,
 };
