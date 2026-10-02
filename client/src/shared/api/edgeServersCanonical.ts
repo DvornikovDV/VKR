@@ -526,8 +526,8 @@ export async function submitEdgeConfiguration(
   payload: string,
   idempotencyKey: string,
 ): Promise<EdgeConfigurationOperationResponse> {
-  return apiClient.post<EdgeConfigurationOperationResponse>(
-    `/edge-configurations/${edgeId}/submit`,
+  return apiClient.put<EdgeConfigurationOperationResponse>(
+    `/admin/edge-servers/${edgeId}/config`,
     undefined,
     {
       body: payload,
@@ -544,6 +544,6 @@ export async function getEdgeConfigurationOperation(
   operationId: string,
 ): Promise<EdgeConfigurationOperationResponse> {
   return apiClient.get<EdgeConfigurationOperationResponse>(
-    `/edge-configurations/${edgeId}/operation/${operationId}`,
+    `/admin/edge-servers/${edgeId}/config/operations/${operationId}`,
   )
 }

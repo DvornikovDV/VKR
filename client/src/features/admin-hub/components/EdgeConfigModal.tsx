@@ -8,18 +8,51 @@ interface EdgeConfigModalProps {
   onClose: () => void
 }
 
+const getSystemPrefix = (id: string) => `runtime:
+  edgeId: "${id}" # Подставляется программно
+  stateDir: "./state"
+
+cloud:
+  url: "http://127.0.0.1:4000"
+  namespace: "/edge"\n\n`;
+
+const getDefaultTemplate = () => `batch:
+  intervalMs: 1000
+  maxReadings: 100
+
+sources:
+  - sourceId: my_local_plc
+    adapterKind: modbus_tcp 
+    enabled: true
+    pollIntervalMs: 1000
+    connection:
+      host: "192.168.1.100" 
+      port: 502
+      timeoutMs: 500
+      slaveId: 1
+    devices:
+      - deviceId: main_controller
+        metrics:
+          - metric: temperature
+            valueType: number
+            mapping:
+              registerType: holding
+              address: 0
+              dataType: int16
+              scale: 0.1`;
+
 export function EdgeConfigModal({
   edgeId,
   edgeName,
   isOpen,
   onClose,
 }: EdgeConfigModalProps) {
-  const [yamlContent, setYamlContent] = useState('')
+  const [yamlContent, setYamlContent] = useState(() => getDefaultTemplate())
   const { state: uploadState, submit: onSubmit, reset: onReset } = useEdgeConfigUpload(edgeId)
 
   useEffect(() => {
     if (isOpen) {
-      setYamlContent('')
+      setYamlContent(getDefaultTemplate())
       onReset()
     }
   }, [isOpen, onReset])
@@ -29,6 +62,14 @@ export function EdgeConfigModal({
   }
 
   const isLoading = uploadState.status === 'submitting' || uploadState.status === 'polling'
+
+  const handleApply = () => {
+    let finalYaml = yamlContent;
+    if (!finalYaml.includes('runtime:')) {
+      finalYaml = getSystemPrefix(edgeId) + finalYaml;
+    }
+    onSubmit(finalYaml);
+  }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {
     const file = e.target.files?.[0]
@@ -65,13 +106,20 @@ export function EdgeConfigModal({
           <label className="mb-2 block text-sm font-medium text-[#cbd5e1]">
             Выберите файл конфигурации (.yaml)
           </label>
-          <input
-            type="file"
-            accept=".yaml,.yml"
-            onChange={handleFileChange}
-            disabled={isLoading}
-            className="block w-full text-sm text-[#cbd5e1] file:mr-4 file:rounded-md file:border-0 file:bg-[var(--color-surface-200)] file:px-4 file:py-2 file:text-sm file:font-semibold file:text-white hover:file:bg-[var(--color-surface-300)] disabled:opacity-50 disabled:cursor-not-allowed"
-          />
+          <label
+            className={`inline-block rounded-md bg-[var(--color-surface-200)] px-4 py-2 text-sm font-semibold text-white transition-colors hover:bg-[var(--color-surface-300)] ${
+              isLoading ? 'cursor-not-allowed opacity-50' : 'cursor-pointer'
+            }`}
+          >
+            Выбрать файл...
+            <input
+              type="file"
+              accept=".yaml,.yml"
+              onChange={handleFileChange}
+              disabled={isLoading}
+              className="sr-only"
+            />
+          </label>
         </div>
 
         <div className="mb-4 flex-1">
@@ -116,7 +164,7 @@ export function EdgeConfigModal({
           </button>
           <button
             type="button"
-            onClick={() => onSubmit(yamlContent)}
+            onClick={handleApply}
             disabled={isLoading || !yamlContent.trim()}
             className="rounded-md bg-blue-600 px-4 py-2 text-sm font-medium text-white hover:bg-blue-700 disabled:opacity-50 disabled:cursor-not-allowed"
           >

@@ -499,6 +499,8 @@ async function registerEdgeServer(name: string, adminIdStr: string): Promise<Edg
         lastLifecycleEventAt: aggregate.lastLifecycleEventAt,
     });
 
+    await edge.populate('createdBy', 'email');
+
     return {
         edge: mapEdgeToAdminProjection(edge.toObject() as EdgeProjectionInput),
         persistentCredential: {

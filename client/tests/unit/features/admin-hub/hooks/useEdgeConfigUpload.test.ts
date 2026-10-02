@@ -1,6 +1,6 @@
 import { renderHook, act } from '@testing-library/react'
 import { vi, describe, it, expect, beforeEach } from 'vitest'
-import { useEdgeConfigUpload } from '@/features/user-hub/hooks/useEdgeConfigUpload'
+import { useEdgeConfigUpload } from '@/features/admin-hub/hooks/useEdgeConfigUpload'
 import { submitEdgeConfiguration, getEdgeConfigurationOperation } from '@/shared/api/edgeServers'
 import { createApiError } from '@/shared/api/client'
 

@@ -17,6 +17,7 @@ import {
   getEdgeLifecycleDisplayLabel,
 } from '@/shared/edgePresentation'
 import { getErrorDisplayMessage } from '@/shared/api/errorMessages'
+import { EdgeConfigModal } from '../components/EdgeConfigModal'
 
 interface RegisterFormState {
   name: string
@@ -118,6 +119,12 @@ export function EdgeFleetPage() {
   const [revokeEdgeId, setRevokeEdgeId] = useState<string>('')
   const [revokeUserId, setRevokeUserId] = useState<string>('')
   const [isRevoking, setIsRevoking] = useState(false)
+
+  const [configuredEdgeId, setConfiguredEdgeId] = useState<string | null>(null)
+  const configuredEdge = useMemo(
+    () => edgeServers.find((e) => e._id === configuredEdgeId),
+    [edgeServers, configuredEdgeId],
+  )
 
   const edgeIds = useMemo(() => edgeServers.map((edge) => edge._id), [edgeServers])
   const { getSnapshot, refresh: refreshEdgeStatus } = useEdgeStatus({ edgeIds, scope: 'admin' })
@@ -436,6 +443,14 @@ export function EdgeFleetPage() {
                         ) : null}
                         <button
                           type="button"
+                          onClick={() => setConfiguredEdgeId(edge._id)}
+                          disabled={Boolean(credentialActionEdgeId)}
+                          className="rounded-md border border-[var(--color-surface-border)] px-2 py-1.5 text-xs text-white hover:bg-[var(--color-surface-200)]"
+                        >
+                          Настроить
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => openAssignModal(edge._id)}
                           disabled={Boolean(credentialActionEdgeId)}
                           className="rounded-md border border-[var(--color-surface-border)] px-2 py-1.5 text-xs text-white hover:bg-[var(--color-surface-200)]"
@@ -607,6 +622,15 @@ export function EdgeFleetPage() {
             </form>
           </div>
         </div>
+      )}
+
+      {configuredEdgeId && configuredEdge && (
+        <EdgeConfigModal
+          edgeId={configuredEdgeId}
+          edgeName={configuredEdge.name}
+          isOpen={true}
+          onClose={() => setConfiguredEdgeId(null)}
+        />
       )}
     </section>
   )
