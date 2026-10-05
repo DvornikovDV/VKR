@@ -30,6 +30,7 @@ const edge = {
   name: 'Boiler edge',
   lifecycleState: 'Active' as const,
   availability: { online: true, lastSeenAt: '2026-05-12T09:00:00.000Z' },
+  pollingEnabled: true,
 }
 
 const bindingProfile = {

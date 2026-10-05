@@ -34,6 +34,7 @@ export interface AssignedEdgeServer {
   name: string
   lifecycleState: EdgeLifecycleState
   availability: EdgeAvailabilitySnapshot
+  pollingEnabled: boolean
 }
 
 export interface PersistentCredentialDisclosure {
@@ -229,6 +230,7 @@ function normalizeAssignedEdgeServer(edge: unknown): AssignedEdgeServer | null {
     name: edge.name,
     lifecycleState: edge.lifecycleState,
     availability,
+    pollingEnabled: edge.pollingEnabled !== false,
   }
 }
 

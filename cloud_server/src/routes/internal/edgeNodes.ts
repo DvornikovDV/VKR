@@ -1,6 +1,7 @@
 import { Router, Request, Response, NextFunction } from 'express';
 import { infraAuth } from '../../middlewares/infra-auth';
 import { EdgeConfiguration } from '../../models/EdgeConfiguration';
+import { EdgeServer } from '../../models/EdgeServer';
 import { generateEdgeSessionToken } from '../../services/edge-lifecycle.domain';
 
 const router = Router();
@@ -15,9 +16,20 @@ router.get('/:nodeId/configs', infraAuth, async (_req: Request, res: Response, n
             { $replaceRoot: { newRoot: '$doc' } }
         ]);
 
+        const edgeServers = await EdgeServer.find({
+            _id: { $in: activeConfigs.map(c => c.edgeId) },
+        })
+            .select('_id pollingEnabled')
+            .lean<Array<{ _id: { toString(): string }; pollingEnabled?: boolean }>>()
+            .exec();
+        const pollingByEdgeId = new Map(
+            edgeServers.map(edge => [edge._id.toString(), edge.pollingEnabled !== false]),
+        );
+
         const configs = activeConfigs.map(c => ({
             edgeId: c.edgeId.toString(),
-            config: c.payload
+            config: c.payload,
+            pollingEnabled: pollingByEdgeId.get(c.edgeId.toString()) ?? true,
         }));
         
         const tokens: Record<string, string> = {};

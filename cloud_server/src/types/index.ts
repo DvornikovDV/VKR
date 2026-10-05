@@ -90,6 +90,7 @@ export interface UserEdgeServerRecord {
     name: string;
     lifecycleState: 'Active' | 'Blocked';
     availability: EdgeAvailabilityRecord;
+    pollingEnabled: boolean;
     createdAt: string;
 }
 

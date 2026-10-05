@@ -46,6 +46,7 @@ export interface IEdgeServer extends Document {
     createdBy: Types.ObjectId | null;
     lifecycleState: EdgeLifecycleState;
     availability: EdgeAvailabilitySnapshot;
+    pollingEnabled: boolean;
     persistentCredential: EdgePersistentCredentialMetadata | null;
     latestCapabilitiesCatalog: EdgeCapabilitiesCatalogSnapshot | null;
     lastLifecycleEventAt: Date | null;
@@ -149,6 +150,11 @@ const EdgeServerSchema = new Schema<IEdgeServer>(
         availability: {
             type: AvailabilitySchema,
             default: () => ({ online: false, lastSeenAt: null }),
+        },
+        pollingEnabled: {
+            type: Boolean,
+            default: true,
+            required: true,
         },
         persistentCredential: {
             type: PersistentCredentialSchema,

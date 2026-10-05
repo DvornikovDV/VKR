@@ -62,6 +62,7 @@ function createWorkspaceContext(edgeId: string): DispatchWorkspaceContextSnapsho
           online: true,
           lastSeenAt: '2026-05-13T09:00:00.000Z',
         },
+        pollingEnabled: true,
       },
       selectedBindingProfile: null,
     },

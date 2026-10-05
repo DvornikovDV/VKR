@@ -40,6 +40,7 @@ const edgeOne = {
   name: 'Edge One',
   lifecycleState: 'Active' as const,
   availability: { online: true, lastSeenAt: '2026-05-12T07:00:00.000Z' },
+  pollingEnabled: true,
 }
 
 const edgeTwo = {
@@ -47,6 +48,7 @@ const edgeTwo = {
   name: 'Edge Two',
   lifecycleState: 'Active' as const,
   availability: { online: false, lastSeenAt: '2026-05-12T07:05:00.000Z' },
+  pollingEnabled: true,
 }
 
 const blockedEdge = {
@@ -54,6 +56,7 @@ const blockedEdge = {
   name: 'Blocked Edge',
   lifecycleState: 'Blocked' as const,
   availability: { online: false, lastSeenAt: null },
+  pollingEnabled: true,
 }
 
 const bindingOne: DashboardBindingProfile = {

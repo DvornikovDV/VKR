@@ -214,6 +214,7 @@ type EdgeProjectionInput = {
     name: string;
     lifecycleState: string | undefined;
     availability?: EdgeAvailabilitySnapshot;
+    pollingEnabled?: boolean;
     trustedUsers?: unknown[];
     createdBy?: unknown;
     persistentCredential?: EdgePersistentCredentialMetadata | null;
@@ -329,6 +330,7 @@ export function mapEdgeToUserProjection(input: EdgeProjectionInput): UserEdgeSer
         name: input.name,
         lifecycleState: requireCanonicalLifecycleState(input.lifecycleState, edgeId),
         availability: normalizeAvailabilitySnapshot(input),
+        pollingEnabled: input.pollingEnabled !== false,
         createdAt: resolveCreatedAt(input).toISOString(),
     };
 }
@@ -353,7 +355,7 @@ async function listForUser(userIdStr: string): Promise<UserEdgeServerRecord[]> {
     const edgeServers = await EdgeServer.find({
         trustedUsers: userId,
     })
-        .select('_id name lifecycleState availability createdAt')
+        .select('_id name lifecycleState availability pollingEnabled createdAt')
         .sort({ createdAt: 1 })
         .lean<Array<EdgeProjectionInput>>()
         .exec();
