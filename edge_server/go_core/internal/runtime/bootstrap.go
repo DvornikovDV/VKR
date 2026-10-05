@@ -50,6 +50,14 @@ func (s *BootstrapSession) LoadPersistentCredential(input PersistentCredentialIn
 	return s.runner.LoadPersistentCredential(input.EdgeID, input.Version, input.CredentialSecret)
 }
 
+func (s *BootstrapSession) LoadSessionToken(edgeID string, token string) error {
+	if s == nil || s.runner == nil {
+		return fmt.Errorf("runtime bootstrap session requires a runner")
+	}
+
+	return s.runner.LoadSessionToken(edgeID, token)
+}
+
 func (s *BootstrapSession) BuildHandshakeAuth() (cloud.HandshakeAuth, error) {
 	if s == nil || s.runner == nil {
 		return cloud.HandshakeAuth{}, fmt.Errorf("runtime bootstrap session requires a runner")
@@ -60,6 +68,14 @@ func (s *BootstrapSession) BuildHandshakeAuth() (cloud.HandshakeAuth, error) {
 		auth, err := cloud.BuildPersistentHandshakeAuth(snapshot.EdgeID, *snapshot.PersistentCredentialSecret)
 		if err != nil {
 			return cloud.HandshakeAuth{}, fmt.Errorf("build persistent handshake auth: %w", err)
+		}
+		return auth, nil
+	}
+
+	if snapshot.SessionToken != nil {
+		auth, err := cloud.BuildSessionHandshakeAuth(snapshot.EdgeID, *snapshot.SessionToken)
+		if err != nil {
+			return cloud.HandshakeAuth{}, fmt.Errorf("build session handshake auth: %w", err)
 		}
 		return auth, nil
 	}

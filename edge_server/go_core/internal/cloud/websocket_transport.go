@@ -211,10 +211,17 @@ func (t *WebSocketTransport) completeEngineHandshake(ctx context.Context, conn *
 }
 
 func (t *WebSocketTransport) writeNamespaceConnect(conn *websocket.Conn, auth HandshakeAuth) error {
-	connectPayload, err := json.Marshal(map[string]any{
-		"edgeId":           auth.EdgeID,
-		"credentialSecret": auth.CredentialSecret,
-	})
+	payload := map[string]any{
+		"edgeId": auth.EdgeID,
+	}
+	if auth.CredentialSecret != "" {
+		payload["credentialSecret"] = auth.CredentialSecret
+	}
+	if auth.SessionToken != "" {
+		payload["sessionToken"] = auth.SessionToken
+	}
+
+	connectPayload, err := json.Marshal(payload)
 	if err != nil {
 		return fmt.Errorf("encode namespace auth payload: %w", err)
 	}

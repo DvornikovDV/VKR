@@ -95,16 +95,15 @@ func (c *SocketIOClient) reportProtocolError(event string, err error) {
 }
 
 func (c *SocketIOClient) Connect(ctx context.Context, auth HandshakeAuth) error {
-	normalizedAuth, err := BuildHandshakeAuth(auth.EdgeID, auth.CredentialMode, auth.CredentialSecret)
-	if err != nil {
-		return err
+	if err := auth.Validate(); err != nil {
+		return fmt.Errorf("validate handshake auth: %w", err)
 	}
-	if normalizedAuth.EdgeID != c.expectedEdgeID {
-		return fmt.Errorf("handshake edgeId %q does not match expected edgeId %q", normalizedAuth.EdgeID, c.expectedEdgeID)
+	if auth.EdgeID != c.expectedEdgeID {
+		return fmt.Errorf("handshake edgeId %q does not match expected edgeId %q", auth.EdgeID, c.expectedEdgeID)
 	}
 	c.clearPendingEdgeDisconnect()
 
-	err = c.transport.Connect(ctx, normalizedAuth)
+	err := c.transport.Connect(ctx, auth)
 	if err == nil {
 		c.mu.Lock()
 		if c.ctxCancel != nil {

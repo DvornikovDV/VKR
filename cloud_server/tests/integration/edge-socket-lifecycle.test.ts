@@ -89,20 +89,12 @@ describe('Edge socket lifecycle runtime path', () => {
             userToken,
             registered.edgeId,
         );
+        const initialOnlineStatus = waitForEdgeStatus(dashboardSocket);
         const edgeSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
             edgeId: registered.edgeId,
             credentialSecret: registered.credentialSecret,
         });
 
-        await expect(expectNoEvent(dashboardSocket, 'alarm_incident_changed')).resolves.toBeUndefined();
-        await expect(findConnectivityAlarmIncidents(registered.edgeId)).resolves.toHaveLength(0);
-
-        const initialOnlineStatus = waitForEdgeStatus(dashboardSocket);
-        edgeSocket.emit('telemetry', {
-            readings: [
-                { deviceId: 'sensor-01', metric: 'temperature', value: 21.5, ts: Date.now() },
-            ],
-        });
         await expect(initialOnlineStatus).resolves.toEqual(
             expect.objectContaining({
                 edgeId: registered.edgeId,
@@ -110,6 +102,8 @@ describe('Edge socket lifecycle runtime path', () => {
                 lastSeenAt: expect.any(String),
             }),
         );
+        await expect(expectNoEvent(dashboardSocket, 'alarm_incident_changed')).resolves.toBeUndefined();
+        await expect(findConnectivityAlarmIncidents(registered.edgeId)).resolves.toHaveLength(0);
 
         const offlineStatus = waitForEdgeStatus(dashboardSocket);
         const activeBroadcast = waitForAlarmIncidentChanged(dashboardSocket);
@@ -136,11 +130,14 @@ describe('Edge socket lifecycle runtime path', () => {
         const incidentId = activeChanged.incident.incidentId;
 
         const firstClearBroadcast = waitForAlarmIncidentChanged(dashboardSocket);
+        const firstReconnectOnline = waitForEdgeStatus(dashboardSocket);
         const firstReconnectedSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
             edgeId: registered.edgeId,
             credentialSecret: registered.credentialSecret,
         });
-        await expect(expectNoEvent(dashboardSocket, 'edge_status')).resolves.toBeUndefined();
+        await expect(firstReconnectOnline).resolves.toEqual(
+            expect.objectContaining({ edgeId: registered.edgeId, online: true }),
+        );
         const firstClearChanged = await firstClearBroadcast;
         expect(firstClearChanged.incident).toMatchObject({
             incidentId,
@@ -186,11 +183,14 @@ describe('Edge socket lifecycle runtime path', () => {
         });
 
         const closedBroadcast = waitForAlarmIncidentChanged(dashboardSocket);
+        const secondReconnectOnline = waitForEdgeStatus(dashboardSocket);
         const reconnectedSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
             edgeId: registered.edgeId,
             credentialSecret: registered.credentialSecret,
         });
-        await expect(expectNoEvent(dashboardSocket, 'edge_status')).resolves.toBeUndefined();
+        await expect(secondReconnectOnline).resolves.toEqual(
+            expect.objectContaining({ edgeId: registered.edgeId, online: true }),
+        );
         const closedChanged = await closedBroadcast;
         expect(closedChanged.incident).toMatchObject({
             incidentId,
@@ -202,19 +202,12 @@ describe('Edge socket lifecycle runtime path', () => {
         });
         await expect(findConnectivityAlarmIncidents(registered.edgeId)).resolves.toHaveLength(1);
 
-        const telemetryOnlineStatus = waitForEdgeStatus(dashboardSocket);
         reconnectedSocket.emit('telemetry', {
             readings: [
                 { deviceId: 'sensor-01', metric: 'temperature', value: 22.5, ts: Date.now() },
             ],
         });
-        await expect(telemetryOnlineStatus).resolves.toEqual(
-            expect.objectContaining({
-                edgeId: registered.edgeId,
-                online: true,
-                lastSeenAt: expect.any(String),
-            }),
-        );
+        await new Promise((resolve) => setTimeout(resolve, 100));
 
         const originalMarkEdgeOffline = edgeServersService.markEdgeOffline;
         let releaseOfflineWork: (() => void) | null = null;
@@ -233,13 +226,17 @@ describe('Edge socket lifecycle runtime path', () => {
         };
         dashboardSocket.on('alarm_incident_changed', captureStaleAlarmChange);
 
-        const staleOfflineStatus = waitForEdgeStatus(dashboardSocket);
+        const reconnectOnlineStatus = waitForEdgeStatus(dashboardSocket);
         await closeSocket(reconnectedSocket);
         await offlineWorkStarted;
         await connectEdgeSocket(socketBaseUrl, activeSockets, {
             edgeId: registered.edgeId,
             credentialSecret: registered.credentialSecret,
         });
+        await expect(reconnectOnlineStatus).resolves.toEqual(
+            expect.objectContaining({ edgeId: registered.edgeId, online: true }),
+        );
+        const staleOfflineStatus = waitForEdgeStatus(dashboardSocket);
         releaseOfflineWork?.();
 
         expectOfflineEdgeStatus(await staleOfflineStatus, registered.edgeId);
@@ -265,15 +262,15 @@ describe('Edge socket lifecycle runtime path', () => {
             userToken,
             registered.edgeId,
         );
+        const initialOnlineStatus = waitForEvent<{ edgeId: string; online: boolean; lastSeenAt: string | null }>(
+            dashboardSocket,
+            'edge_status',
+        );
         const edgeSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
             edgeId: registered.edgeId,
             credentialSecret: registered.credentialSecret,
         });
 
-        const initialOnlineStatus = waitForEvent<{ edgeId: string; online: boolean; lastSeenAt: string | null }>(
-            dashboardSocket,
-            'edge_status',
-        );
         const initialTelemetry = waitForEvent<TelemetryBroadcast>(dashboardSocket, 'telemetry');
         edgeSocket.emit('telemetry', {
             readings: [
@@ -335,16 +332,16 @@ describe('Edge socket lifecycle runtime path', () => {
 
         expect(oldCredentialError).toBe('invalid_credential');
 
+        const restoredOnlineStatus = waitForEvent<{ edgeId: string; online: boolean; lastSeenAt: string | null }>(
+            dashboardSocket,
+            'edge_status',
+        );
         const reconnectedSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
             edgeId: registered.edgeId,
             credentialSecret: rotated.credentialSecret,
         });
         await expect(countConnectivityAlarmIncidents(registered.edgeId)).resolves.toBe(0);
 
-        const restoredOnlineStatus = waitForEvent<{ edgeId: string; online: boolean; lastSeenAt: string | null }>(
-            dashboardSocket,
-            'edge_status',
-        );
         const restoredTelemetry = waitForEvent<TelemetryBroadcast>(dashboardSocket, 'telemetry');
         reconnectedSocket.emit('telemetry', {
             readings: [
@@ -379,15 +376,15 @@ describe('Edge socket lifecycle runtime path', () => {
             userToken,
             registered.edgeId,
         );
+        const initialOnlineStatus = waitForEvent<{ edgeId: string; online: boolean; lastSeenAt: string | null }>(
+            dashboardSocket,
+            'edge_status',
+        );
         const edgeSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
             edgeId: registered.edgeId,
             credentialSecret: registered.credentialSecret,
         });
 
-        const initialOnlineStatus = waitForEvent<{ edgeId: string; online: boolean; lastSeenAt: string | null }>(
-            dashboardSocket,
-            'edge_status',
-        );
         const initialTelemetry = waitForEvent<TelemetryBroadcast>(dashboardSocket, 'telemetry');
         edgeSocket.emit('telemetry', {
             readings: [
@@ -449,15 +446,15 @@ describe('Edge socket lifecycle runtime path', () => {
         });
         expect(oldCredentialError).toBe('invalid_credential');
 
+        const restoredOnlineStatus = waitForEvent<{ edgeId: string; online: boolean; lastSeenAt: string | null }>(
+            dashboardSocket,
+            'edge_status',
+        );
         const reconnectedSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
             edgeId: registered.edgeId,
             credentialSecret: unblocked.credentialSecret,
         });
 
-        const restoredOnlineStatus = waitForEvent<{ edgeId: string; online: boolean; lastSeenAt: string | null }>(
-            dashboardSocket,
-            'edge_status',
-        );
         const restoredTelemetry = waitForEvent<TelemetryBroadcast>(dashboardSocket, 'telemetry');
         reconnectedSocket.emit('telemetry', {
             readings: [

@@ -5,6 +5,7 @@ import (
 	"edge_server/go_core/internal/state"
 	"errors"
 	"fmt"
+	"log"
 	"strings"
 	"sync"
 	"time"
@@ -85,8 +86,32 @@ func (r *Runner) ActivateTrustedSession(edgeID string, persistentSecret string) 
 	return nil
 }
 
+func (r *Runner) ActivateTrustedSessionToken(edgeID string, sessionToken string) error {
+	if err := r.state.ActivateTrustedSessionToken(edgeID, sessionToken); err != nil {
+		return err
+	}
+	if err := r.persistRuntimeState(); err != nil {
+		return fmt.Errorf("persist runtime state after trusted activation with token: %w", err)
+	}
+
+	if telemetry := r.currentTelemetryPipeline(); telemetry != nil {
+		telemetry.Reset()
+	}
+
+	return nil
+}
+
+
 func (r *Runner) LoadPersistentCredential(edgeID string, version int, persistentSecret string) error {
 	if err := r.state.LoadPersistentCredential(edgeID, version, persistentSecret); err != nil {
+		return err
+	}
+
+	return nil
+}
+
+func (r *Runner) LoadSessionToken(edgeID string, token string) error {
+	if err := r.state.LoadSessionToken(edgeID, token); err != nil {
 		return err
 	}
 
@@ -634,11 +659,13 @@ func (r *Runner) Run(ctx context.Context) error {
 		}
 
 		if err := client.Connect(ctx, auth); err != nil {
+			log.Printf("[runtimeapp] Failed to connect to Cloud for edgeId %q: %v", auth.EdgeID, err)
 			if ctx.Err() != nil {
 				return nil
 			}
 
 			connectFailure := classifyStartupConnectFailure(err)
+			log.Printf("[runtimeapp] Classified connect failure: terminal=%v, code=%q", connectFailure.terminal, connectFailure.code)
 			if connectFailure.terminal {
 				sessionFlow.HandleConnectError(connectFailure.code)
 				return r.waitForShutdown(ctx, client)
@@ -666,9 +693,11 @@ func (r *Runner) Run(ctx context.Context) error {
 			goto nextAttempt
 		}
 		reconnectAttempt = 0
+		log.Printf("[runtimeapp] Successfully connected to Cloud via WebSocket for edgeId %q", auth.EdgeID)
 		if err := r.emitCapabilitiesCatalog(client, auth.EdgeID); err != nil {
 			return fmt.Errorf("emit capabilities catalog after connect: %w", err)
 		}
+		log.Printf("[runtimeapp] Successfully emitted capabilities catalog for edgeId %q", auth.EdgeID)
 		if err := sessionFlow.HandleSuccessfulConnect(auth); err != nil {
 			return fmt.Errorf("promote runtime session after connect: %w", err)
 		}

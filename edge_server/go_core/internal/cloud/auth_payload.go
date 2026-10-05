@@ -30,3 +30,14 @@ func BuildOnboardingHandshakeAuth(edgeID string, onboardingSecret string) (Hands
 func BuildPersistentHandshakeAuth(edgeID string, persistentSecret string) (HandshakeAuth, error) {
 	return BuildHandshakeAuth(edgeID, CredentialModePersistent, persistentSecret)
 }
+
+func BuildSessionHandshakeAuth(edgeID string, sessionToken string) (HandshakeAuth, error) {
+	auth := HandshakeAuth{
+		EdgeID:       strings.TrimSpace(edgeID),
+		SessionToken: strings.TrimSpace(sessionToken),
+	}
+	if err := auth.Validate(); err != nil {
+		return HandshakeAuth{}, fmt.Errorf("build session handshake auth: %w", err)
+	}
+	return auth, nil
+}

@@ -23,8 +23,6 @@ export function registerTelemetryHandler(
     io: IOServer,
     edgeId: string,
 ): void {
-    let onlineNotified = false;
-
     socket.on('telemetry', (payload: TelemetryBatchPayload) => {
         if (!isTrustedEdgeSocket(socket, edgeId)) {
             console.warn(`[telemetry] Ignored payload from untrusted edge session ${edgeId}`);
@@ -47,16 +45,7 @@ export function registerTelemetryHandler(
             return;
         }
 
-        const observedAt = updateLastSeen(edgeId, new Date(serverTs));
-
-        if (!onlineNotified) {
-            onlineNotified = true;
-            io.to(edgeId).emit('edge_status', {
-                edgeId,
-                online: true,
-                lastSeenAt: observedAt.toISOString(),
-            });
-        }
+        updateLastSeen(edgeId, new Date(serverTs));
 
         const broadcastPayload: TelemetryBroadcast = {
             edgeId,

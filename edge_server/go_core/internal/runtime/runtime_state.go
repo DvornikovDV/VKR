@@ -35,6 +35,7 @@ type SessionStateSnapshot struct {
 	// Remove after T012/T013/T027 retire the old trust-mode consumers.
 	CredentialMode             CredentialMode
 	PersistentCredentialSecret *string
+	SessionToken               *string
 	Trusted                    bool
 	Connected                  bool
 	LastReason                 *string
@@ -72,6 +73,7 @@ func (s *RuntimeState) Snapshot() SessionStateSnapshot {
 	copy.LastDisconnectReason = cloneStringPointer(s.session.LastDisconnectReason)
 	copy.LastTelemetrySentAt = cloneRuntimeTimePointer(s.session.LastTelemetrySentAt)
 	copy.PersistentCredentialSecret = cloneStringPointer(s.session.PersistentCredentialSecret)
+	copy.SessionToken = cloneStringPointer(s.session.SessionToken)
 	copy.LastReason = cloneStringPointer(s.session.LastReason)
 	return copy
 }
@@ -127,6 +129,30 @@ func (s *RuntimeState) LoadPersistentCredential(edgeID string, version int, pers
 	s.session.CredentialMode = CredentialModePersistent
 	s.session.PersistentCredentialSecret = stringPointer(normalizedSecret)
 	s.session.LastReason = nil
+	s.touchLocked()
+
+	return nil
+}
+
+func (s *RuntimeState) LoadSessionToken(edgeID string, token string) error {
+	normalizedEdgeID := strings.TrimSpace(edgeID)
+	if normalizedEdgeID == "" {
+		return fmt.Errorf("edgeID is required")
+	}
+	normalizedToken := strings.TrimSpace(token)
+	if normalizedToken == "" {
+		return fmt.Errorf("session token is required")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if s.session.EdgeID != "" && s.session.EdgeID != normalizedEdgeID {
+		return fmt.Errorf("cannot load session token for edgeId %q, state is bound to %q", normalizedEdgeID, s.session.EdgeID)
+	}
+
+	s.session.EdgeID = normalizedEdgeID
+	s.session.SessionToken = stringPointer(normalizedToken)
 	s.touchLocked()
 
 	return nil
@@ -191,6 +217,41 @@ func (s *RuntimeState) ActivateTrustedSession(edgeID string, persistentSecret st
 	s.session.SessionEpoch = nextEpoch
 	s.touchLocked()
 
+	return nil
+}
+
+func (s *RuntimeState) ActivateTrustedSessionToken(edgeID string, sessionToken string) error {
+	normalizedEdgeID := strings.TrimSpace(edgeID)
+	if normalizedEdgeID == "" {
+		return fmt.Errorf("edgeID is required")
+	}
+
+	normalizedToken := strings.TrimSpace(sessionToken)
+	if normalizedToken == "" {
+		return fmt.Errorf("sessionToken is required")
+	}
+
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	nextEpoch := s.epochs.Next()
+
+	s.session.EdgeID = normalizedEdgeID
+	s.session.CredentialStatus = state.CredentialStatusLoaded
+	s.session.SessionState = state.SessionStateTrusted
+	s.session.AuthOutcome = state.AuthOutcomeAccepted
+	s.session.RetryEligible = true
+	s.session.LastTrustedSessionAt = runtimeTimePointer(time.Now().UTC())
+	
+	s.session.CredentialMode = CredentialModeNone
+	s.session.SessionToken = stringPointer(normalizedToken)
+	
+	s.session.Trusted = true
+	s.session.Connected = true
+	s.session.LastReason = nil
+	s.session.SessionEpoch = nextEpoch
+
+	s.touchLocked()
 	return nil
 }
 

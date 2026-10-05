@@ -20,14 +20,15 @@ type HandshakeAuth struct {
 	// Deprecated: retained only for quarantined legacy reference tests.
 	CredentialMode   CredentialMode
 	CredentialSecret string
+	SessionToken     string
 }
 
 func (a HandshakeAuth) Validate() error {
 	if strings.TrimSpace(a.EdgeID) == "" {
 		return fmt.Errorf("handshake.edgeId is required")
 	}
-	if strings.TrimSpace(a.CredentialSecret) == "" {
-		return fmt.Errorf("handshake.credentialSecret is required")
+	if strings.TrimSpace(a.CredentialSecret) == "" && strings.TrimSpace(a.SessionToken) == "" {
+		return fmt.Errorf("handshake must contain either credentialSecret or sessionToken")
 	}
 
 	return nil

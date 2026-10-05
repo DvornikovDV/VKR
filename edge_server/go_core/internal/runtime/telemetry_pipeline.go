@@ -138,7 +138,11 @@ func (p *TelemetryPipeline) flush(snapshot SessionStateSnapshot) {
 		return
 	}
 
+	// Failed batches stay pending and are retried on the next tick.
 	if err := p.client.EmitReadings(pending); err != nil {
+		if p.onAsyncError != nil {
+			p.onAsyncError(err)
+		}
 		return
 	}
 	if p.onEmitSuccess != nil {

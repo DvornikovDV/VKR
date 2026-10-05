@@ -74,12 +74,23 @@ describe('Edge socket auth runtime path', () => {
             registered.edgeId,
         );
 
+        const onlineStatusPromise = waitForEvent<{ edgeId: string; online: boolean; lastSeenAt: string | null }>(
+            dashboardSocket,
+            'edge_status',
+        );
         const edgeSocket = await connectEdgeSocket(socketBaseUrl, activeSockets, {
             edgeId: registered.edgeId,
             credentialSecret: registered.credentialSecret,
         });
 
         expect(getConnectedEdgeSocketCount(registered.edgeId)).toBe(1);
+        await expect(onlineStatusPromise).resolves.toEqual(
+            expect.objectContaining({
+                edgeId: registered.edgeId,
+                online: true,
+                lastSeenAt: expect.any(String),
+            }),
+        );
         await expectNoEvent(edgeSocket, 'edge_activation');
 
         const persistedAfterConnect = await EdgeServer.findById(registered.edgeId)
@@ -87,13 +98,9 @@ describe('Edge socket auth runtime path', () => {
             .lean<{ availability: { online: boolean }; persistentCredential?: { lastAcceptedAt: Date | null } } | null>()
             .exec();
 
-        expect(persistedAfterConnect?.availability.online).toBe(false);
+        expect(persistedAfterConnect?.availability.online).toBe(true);
         expect(persistedAfterConnect?.persistentCredential?.lastAcceptedAt).toBeInstanceOf(Date);
 
-        const onlineStatusPromise = waitForEvent<{ edgeId: string; online: boolean; lastSeenAt: string | null }>(
-            dashboardSocket,
-            'edge_status',
-        );
         const telemetryPromise = waitForEvent<TelemetryBroadcast>(dashboardSocket, 'telemetry');
 
         edgeSocket.emit('telemetry', {
@@ -106,14 +113,6 @@ describe('Edge socket auth runtime path', () => {
                 },
             ],
         });
-
-        await expect(onlineStatusPromise).resolves.toEqual(
-            expect.objectContaining({
-                edgeId: registered.edgeId,
-                online: true,
-                lastSeenAt: expect.any(String),
-            }),
-        );
 
         await expect(telemetryPromise).resolves.toEqual(
             expect.objectContaining({

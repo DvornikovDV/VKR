@@ -3,7 +3,7 @@ import {
     activateConnectivityAlarmIncident,
     clearConnectivityAlarmIncident,
 } from '../../services/connectivity-alarm.service';
-import { markEdgeOffline } from '../../services/edge-servers.service';
+import { markEdgeOffline, updateLastSeen } from '../../services/edge-servers.service';
 import { authenticatePersistentEdgeRuntime } from './edge-runtime-auth';
 import {
     attachAuthenticatedEdgeContext,
@@ -169,6 +169,12 @@ export function registerEdgeNamespace(io: IOServer): void {
             socket.disconnect(true);
             return;
         }
+        const connectedAt = updateLastSeen(edgeId, new Date());
+        io.to(edgeId).emit('edge_status', {
+            edgeId,
+            online: true,
+            lastSeenAt: connectedAt.toISOString(),
+        });
         void clearConnectivityAlarmIncident(edgeId, new Date())
             .then((incident) => {
                 if (incident) {

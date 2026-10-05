@@ -18,8 +18,13 @@ func (f trustSessionFlow) HandleSuccessfulConnect(auth cloud.HandshakeAuth) erro
 	if f.runner == nil {
 		return nil
 	}
-
-	return f.runner.ActivateTrustedSession(auth.EdgeID, auth.CredentialSecret)
+	if auth.CredentialSecret != "" {
+		return f.runner.ActivateTrustedSession(auth.EdgeID, auth.CredentialSecret)
+	}
+	if auth.SessionToken != "" {
+		return f.runner.ActivateTrustedSessionToken(auth.EdgeID, auth.SessionToken)
+	}
+	return fmt.Errorf("no credential provided in handshake")
 }
 
 func (f trustSessionFlow) HandleDisconnect(event cloud.EdgeDisconnect) bool {

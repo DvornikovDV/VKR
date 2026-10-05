@@ -119,11 +119,10 @@ describe('T033 - Telemetry DB failover', () => {
             ],
         });
 
-        expect(emitCalls).toHaveLength(2);
-        expect(emitCalls[0]?.event).toBe('edge_status');
-        expect(emitCalls[1]?.event).toBe('telemetry');
+        expect(emitCalls).toHaveLength(1);
+        expect(emitCalls[0]?.event).toBe('telemetry');
 
-        const broadcastPayload = emitCalls[1]?.payload as {
+        const broadcastPayload = emitCalls[0]?.payload as {
             edgeId: string;
             readings: Array<{ metric: string; last: number }>;
         };

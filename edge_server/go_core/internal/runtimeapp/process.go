@@ -94,12 +94,8 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 	}); err != nil {
 		return nil, fmt.Errorf("bind runtime-state store: %w", err)
 	}
-	if err := bootstrap.LoadPersistentCredential(runtime.PersistentCredentialInput{
-		EdgeID:           cfg.Runtime.EdgeID,
-		Version:          1,
-		CredentialSecret: sessionToken,
-	}); err != nil {
-		return nil, fmt.Errorf("load persistent credential into runtime: %w", err)
+	if err := bootstrap.LoadSessionToken(cfg.Runtime.EdgeID, sessionToken); err != nil {
+		return nil, fmt.Errorf("load session token into runtime: %w", err)
 	}
 
 	definitions := source.DefinitionsFromConfig(cfg.Sources)
