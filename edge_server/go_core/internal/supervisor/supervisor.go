@@ -51,7 +51,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			continue
 		}
 
-		cancel, err := s.spawner(ctx, cfgDTO.Config, cfgDTO.EdgeID, token)
+		cancel, err := s.spawner(ctx, []byte(cfgDTO.Config), cfgDTO.EdgeID, token)
 		if err != nil {
 			log.Printf("supervisor: failed to spawn process for edgeId %q: %v", cfgDTO.EdgeID, err)
 			continue

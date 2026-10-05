@@ -10,7 +10,7 @@ These instructions apply to the whole repository. More specific `AGENTS.md` file
 - `client\src\features\dashboard`: SPA-native Dashboard feature inside `client`.
 - `/constructor`: Diagram and binding authoring module.
 - `/cloud_server`: Cloud backend for auth, storage, aggregation, and runtime signals.
-- `/edge_server`: Local controller that talks to industrial devices and forwards telemetry.
+- `/edge_server`: Centralized supervisor daemon on VPS that isolates polling contexts per Object, talks to industrial devices over network, and forwards telemetry to Cloud.
 
 ## Communication & Writing Rules
 

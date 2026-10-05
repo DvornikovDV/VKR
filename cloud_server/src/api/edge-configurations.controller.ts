@@ -3,6 +3,7 @@ import { type AuthRequest } from './middlewares/auth.middleware';
 import { edgeConfigurationsService } from '../services/edge-configurations.service';
 import { ENV } from '../config/env';
 import crypto from 'crypto';
+import { generateEdgeSessionToken } from '../services/edge-lifecycle.domain';
 
 export class EdgeConfigurationsController {
     static async submitConfiguration(req: AuthRequest, res: Response): Promise<void> {
@@ -35,7 +36,8 @@ export class EdgeConfigurationsController {
                     method: 'POST',
                     headers: {
                         'Content-Type': 'application/x-yaml',
-                        'X-Session-Token': ENV.INFRA_TOKEN || '',
+                        'Authorization': `Bearer ${ENV.INFRA_TOKEN || ''}`,
+                        'X-Session-Token': generateEdgeSessionToken(edgeId, '30d'),
                     },
                     body: yamlPayload,
                 });

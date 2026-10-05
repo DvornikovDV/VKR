@@ -3,9 +3,9 @@ package supervisor
 import "encoding/json"
 
 type EdgeConfigDTO struct {
-	NodeID string          `json:"nodeId"`
-	EdgeID string          `json:"edgeId"`
-	Config json.RawMessage `json:"config"`
+	NodeID string `json:"nodeId"`
+	EdgeID string `json:"edgeId"`
+	Config string `json:"config"`
 }
 
 type NodeConfigsResponseDTO struct {
