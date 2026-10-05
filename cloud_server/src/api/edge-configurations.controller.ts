@@ -46,15 +46,23 @@ export class EdgeConfigurationsController {
             }
 
             if (!supervisorResponse.ok) {
+                const bodyText = await supervisorResponse.text();
                 let errorDetails = 'Supervisor validation failed';
-                try {
-                    const errorJson = await supervisorResponse.json();
-                    if (errorJson && typeof errorJson === 'object' && 'error' in errorJson) {
-                        errorDetails = String(errorJson.error);
+                
+                if (bodyText && bodyText.trim() !== '') {
+                    errorDetails = bodyText.trim();
+                    try {
+                        const errorJson = JSON.parse(bodyText);
+                        if (errorJson && typeof errorJson === 'object' && 'error' in errorJson) {
+                            errorDetails = String(errorJson.error);
+                        }
+                    } catch {
+                        // Fallback to plain text which is already set
                     }
-                } catch {
-                    // Ignore JSON parsing errors for error bodies
                 }
+                
+                // console.error(`[edge-config] Validation failed for edge ${edgeId}:`, errorDetails);
+                
                 res.status(supervisorResponse.status).json({ error: errorDetails });
                 return;
             }

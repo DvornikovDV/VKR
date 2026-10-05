@@ -1,0 +1,15 @@
+{
+  "edgeId": "6abe0e0d13085792d6671b21",
+  "credentialVersion": 1,
+  "credentialStatus": "rejected",
+  "sessionState": "operator_action_required",
+  "authOutcome": "invalid_credential",
+  "retryEligible": false,
+  "lastConnectAttemptAt": "2026-10-05T02:43:09.135536Z",
+  "lastTrustedSessionAt": null,
+  "lastDisconnectAt": null,
+  "lastDisconnectReason": null,
+  "lastTelemetrySentAt": null,
+  "sourceConfigRevision": "d0dae8e8e70ea476b32219c9640293f2305c85be5c946033bcbba76995995328",
+  "updatedAt": "2026-10-05T02:43:09.2183069Z"
+}

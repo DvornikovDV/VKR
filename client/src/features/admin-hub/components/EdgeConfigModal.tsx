@@ -14,7 +14,12 @@ const getSystemPrefix = (id: string) => `runtime:
 
 cloud:
   url: "http://127.0.0.1:4000"
-  namespace: "/edge"\n\n`;
+  namespace: "/edge"
+  connectTimeoutMs: 10000
+  reconnect:
+    baseDelayMs: 1000
+    maxDelayMs: 30000
+    maxAttempts: 0\n\n`;
 
 const getDefaultTemplate = () => `batch:
   intervalMs: 1000
