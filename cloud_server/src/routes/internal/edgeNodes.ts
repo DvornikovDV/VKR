@@ -5,9 +5,9 @@ import { generateEdgeSessionToken } from '../../services/edge-lifecycle.domain';
 
 const router = Router();
 
-router.get('/:nodeId/configs', infraAuth, async (req: Request, res: Response, next: NextFunction) => {
+router.get('/:nodeId/configs', infraAuth, async (_req: Request, res: Response, next: NextFunction) => {
     try {
-        const { nodeId } = req.params;
+        // We fetch configs for all edge nodes in this centralized supervisor model
         const activeConfigs = await EdgeConfiguration.aggregate([
             { $match: { lifecycleState: 'applied' } },
             { $sort: { revision: -1 } },

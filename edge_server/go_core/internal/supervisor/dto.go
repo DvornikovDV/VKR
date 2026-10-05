@@ -1,7 +1,5 @@
 package supervisor
 
-import "encoding/json"
-
 type EdgeConfigDTO struct {
 	NodeID string `json:"nodeId"`
 	EdgeID string `json:"edgeId"`
