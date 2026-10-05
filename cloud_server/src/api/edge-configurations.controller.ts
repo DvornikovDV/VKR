@@ -76,14 +76,6 @@ export class EdgeConfigurationsController {
                 payloadFingerprint
             );
 
-            // Since it's synchronous and already validated by the supervisor, mark as applied or stored
-            // depending on existing lifecycle logic, we can transition it directly.
-            // EdgeConfigurationsService allows 'stored', 'staging', 'staged_for_restart', 'applied'
-            if (config.lifecycleState === 'validating') {
-                await edgeConfigurationsService.updateOperationState(config._id, ['validating'], 'stored');
-                config.lifecycleState = 'stored';
-            }
-
             res.status(200).json({
                 operationId: config._id.toString(),
                 edgeId: config.edgeId.toString(),

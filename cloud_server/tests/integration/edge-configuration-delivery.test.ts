@@ -92,7 +92,7 @@ runtime:
         );
         
         expect([200, 202]).toContain(response.status);
-        expect(response.body.status).toBe('stored'); // Transitioned to stored
+        expect(response.body.status).toBe('applied');
 
         // Check status route
         const statusResponse = await request(app)
@@ -100,7 +100,7 @@ runtime:
             .set('Authorization', `Bearer ${adminToken}`);
         
         expect(statusResponse.status).toBe(200);
-        expect(['stored', 'staging', 'staged_for_restart']).toContain(statusResponse.body.status);
+        expect(statusResponse.body.status).toBe('applied');
     });
 
     it('leaves accepted and staged configuration unchanged on validation failure', async () => {
@@ -155,7 +155,7 @@ runtime:
         // Verify accepted configuration is unchanged
         const acceptedConfig = await EdgeConfiguration.findOne({ 
             edgeId, 
-            lifecycleState: { $in: ['stored', 'staging', 'staged_for_restart', 'applied'] } 
+            lifecycleState: 'applied'
         }).sort({ revision: -1 });
 
         expect(acceptedConfig).not.toBeNull();

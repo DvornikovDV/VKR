@@ -1,6 +1,5 @@
 import { Types } from 'mongoose';
 import { EdgeConfiguration, IEdgeConfiguration } from '../models/EdgeConfiguration';
-import { EdgeConfigurationLifecycleState } from '../types';
 
 export class EdgeConfigurationConflictError extends Error {
     constructor(message: string) {
@@ -35,14 +34,6 @@ export class EdgeConfigurationsService {
             return existing;
         }
 
-        const pending = await EdgeConfiguration.findOne({
-            edgeId,
-            lifecycleState: { $in: ['validating', 'stored', 'staging', 'staged_for_restart'] }
-        });
-        if (pending) {
-            throw new EdgeConfigurationConflictError('Concurrent operation already in progress for this edge');
-        }
-
         const maxConfig = await EdgeConfiguration.findOne({ edgeId }).sort({ revision: -1 }).select('revision');
         let nextRevision = maxConfig ? maxConfig.revision + 1 : 1;
 
@@ -56,7 +47,7 @@ export class EdgeConfigurationsService {
                     payload,
                     requestedBy,
                     idempotencyKey,
-                    lifecycleState: 'validating',
+                    lifecycleState: 'applied',
                 });
                 await config.save();
                 return config;
@@ -81,34 +72,6 @@ export class EdgeConfigurationsService {
         throw new Error('Failed to allocate configuration revision after multiple attempts');
     }
 
-    async updateOperationState(
-        operationId: string | Types.ObjectId,
-        expectedStates: EdgeConfigurationLifecycleState[],
-        newState: EdgeConfigurationLifecycleState,
-        errorMetadata?: string
-    ): Promise<IEdgeConfiguration> {
-        const updateDoc: any = { lifecycleState: newState };
-        if (errorMetadata !== undefined) {
-            updateDoc.errorMetadata = errorMetadata;
-        }
-
-        const config = await EdgeConfiguration.findOneAndUpdate(
-            { _id: operationId, lifecycleState: { $in: expectedStates } },
-            { $set: updateDoc },
-            { new: true }
-        );
-
-        if (!config) {
-            const existing = await EdgeConfiguration.findById(operationId);
-            if (!existing) {
-                throw new EdgeConfigurationNotFoundError('Operation not found');
-            }
-            throw new EdgeConfigurationConflictError(`Operation is in state ${existing.lifecycleState}, expected one of ${expectedStates.join(', ')}`);
-        }
-
-        return config;
-    }
-
     async getOperation(operationId: string | Types.ObjectId): Promise<IEdgeConfiguration> {
         const config = await EdgeConfiguration.findById(operationId);
         if (!config) {
@@ -117,30 +80,8 @@ export class EdgeConfigurationsService {
         return config;
     }
 
-    async getPendingOperations(edgeId: string | Types.ObjectId): Promise<IEdgeConfiguration[]> {
-        return EdgeConfiguration.find({
-            edgeId,
-            lifecycleState: { $in: ['validating', 'stored', 'staging', 'staged_for_restart'] }
-        }).sort({ revision: 1 });
-    }
-    
     async getAcceptedConfiguration(edgeId: string | Types.ObjectId): Promise<IEdgeConfiguration | null> {
-        return EdgeConfiguration.findOne({
-            edgeId,
-            lifecycleState: { $in: ['stored', 'staging', 'staged_for_restart', 'applied'] }
-        }).sort({ revision: -1 });
-    }
-
-    async markRevisionApplied(edgeId: string | Types.ObjectId, revision: number): Promise<void> {
-        const latest = await EdgeConfiguration.findOne({ edgeId }).sort({ revision: -1 });
-        if (!latest) return;
-        
-        if (latest.revision === revision) {
-            if (['stored', 'staging', 'staged_for_restart'].includes(latest.lifecycleState)) {
-                latest.lifecycleState = 'applied';
-                await latest.save();
-            }
-        }
+        return EdgeConfiguration.findOne({ edgeId, lifecycleState: 'applied' }).sort({ revision: -1 });
     }
 }
 

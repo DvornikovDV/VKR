@@ -29,18 +29,13 @@ describe('Edge Configurations Service', () => {
     it('allocates a new revision for the first submission', async () => {
         vi.mocked(EdgeConfiguration.findOne)
             .mockResolvedValueOnce(null)
-            .mockResolvedValueOnce(null)
             .mockReturnValueOnce({
                 sort: vi.fn().mockReturnValue({
                     select: vi.fn().mockResolvedValue(null)
                 })
             } as any);
         
-        const mockConfig = {
-            revision: 1,
-            lifecycleState: 'validating',
-        };
-        vi.mocked(EdgeConfiguration.prototype.save).mockResolvedValueOnce(mockConfig as any);
+        vi.mocked(EdgeConfiguration.prototype.save).mockResolvedValueOnce({} as any);
 
         const config = await edgeConfigurationsService.allocateOperation(
             edgeId,
@@ -50,7 +45,7 @@ describe('Edge Configurations Service', () => {
             'fingerprint1'
         );
         expect(config.revision).toBe(1);
-        expect(config.lifecycleState).toBe('validating');
+        expect(config.lifecycleState).toBe('applied');
         expect(EdgeConfiguration.prototype.save).toHaveBeenCalled();
     });
 
@@ -71,29 +66,6 @@ describe('Edge Configurations Service', () => {
                 'fingerprint2'
             )
         ).rejects.toThrow(/Idempotency key reused with a different payload/);
-    });
-
-    it('rejects concurrent updates for the same edge with different idempotency key', async () => {
-        // First findOne (idempotency key check) returns null
-        vi.mocked(EdgeConfiguration.findOne).mockResolvedValueOnce(null);
-        
-        // Second findOne (pending operations check) returns an active operation
-        const pendingConfig = {
-            _id: new mongoose.Types.ObjectId(),
-            edgeId: edgeId,
-            lifecycleState: 'validating'
-        };
-        vi.mocked(EdgeConfiguration.findOne).mockResolvedValueOnce(pendingConfig as any);
-
-        await expect(
-            edgeConfigurationsService.allocateOperation(
-                edgeId,
-                userId,
-                'idempotency_concurrent',
-                'payload_concurrent',
-                'fingerprint_concurrent'
-            )
-        ).rejects.toThrow(/Concurrent operation already in progress for this edge/);
     });
 
     it('returns the existing operation for idempotent replay', async () => {
@@ -118,57 +90,18 @@ describe('Edge Configurations Service', () => {
         expect(config.revision).toBe(3);
     });
 
-    it('rejects update operation state for stale acknowledgment', async () => {
-        vi.mocked(EdgeConfiguration.findOneAndUpdate).mockResolvedValueOnce(null);
-        vi.mocked(EdgeConfiguration.findById).mockResolvedValueOnce({
-            lifecycleState: 'stored'
-        } as any);
-
-        await expect(
-            edgeConfigurationsService.updateOperationState(
-                new mongoose.Types.ObjectId().toString(),
-                ['validating'],
-                'validation_failed'
-            )
-        ).rejects.toThrow(/Operation is in state stored/);
-    });
-
-    it('allows recovering operation state after database reconstruction', async () => {
-        const mockConfig = {
-            _id: new mongoose.Types.ObjectId(),
-            status: 'validating',
-        };
+    it('returns the latest applied configuration', async () => {
         vi.mocked(EdgeConfiguration.findOne).mockReturnValueOnce({
             sort: vi.fn().mockResolvedValue({
-                _id: mockConfig._id,
-                lifecycleState: 'validating',
+                _id: new mongoose.Types.ObjectId(),
+                lifecycleState: 'applied',
                 revision: 1,
-                errorMetadata: null,
             })
         } as any);
 
-        const operation = await edgeConfigurationsService.getAcceptedConfiguration(
-            edgeId
-        );
+        const operation = await edgeConfigurationsService.getAcceptedConfiguration(edgeId);
 
         expect(operation).not.toBeNull();
-        expect(operation!.lifecycleState).toBe('validating');
-    });
-
-    it('advances cloud state to applied only for matching latest revision', async () => {
-        const mockConfig = {
-            _id: new mongoose.Types.ObjectId(),
-            revision: 5,
-            lifecycleState: 'staged_for_restart',
-            save: vi.fn().mockResolvedValue(true)
-        };
-        vi.mocked(EdgeConfiguration.findOne).mockReturnValue({
-            sort: vi.fn().mockResolvedValue(mockConfig)
-        } as any);
-
-        await edgeConfigurationsService.markRevisionApplied(edgeId, 5);
-
-        expect(mockConfig.lifecycleState).toBe('applied');
-        expect(mockConfig.save).toHaveBeenCalled();
+        expect(operation!.lifecycleState).toBe('applied');
     });
 });
