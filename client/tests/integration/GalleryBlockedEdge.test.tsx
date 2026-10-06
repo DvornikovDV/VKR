@@ -59,7 +59,7 @@ beforeEach(() => {
   })
 })
 
-describe('repro_task_T057', () => {
+describe('GalleryBlockedEdge', () => {
   it('propagates blocked edge lifecycle context into /hub/editor/:id machine selection guidance', async () => {
     const harness = createMockHostedConstructorHarness()
     mockedLoadHostedConstructor.mockResolvedValue(harness.module)

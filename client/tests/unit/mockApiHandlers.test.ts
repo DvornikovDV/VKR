@@ -2,7 +2,7 @@ import { describe, expect, it } from 'vitest'
 import { server } from '../mocks/server'
 import { createAdminEdgeContractHandlers, createDashboardApiFixtures, createDashboardApiHandlers } from '../mocks/handlers'
 
-describe('repro_task_T010', () => {
+describe('mockApiHandlers', () => {
   it('accepts canonical blocked edge fixtures and serves them unchanged on /api/edge-servers', async () => {
     const fixtures = createDashboardApiFixtures({
       trustedEdges: [

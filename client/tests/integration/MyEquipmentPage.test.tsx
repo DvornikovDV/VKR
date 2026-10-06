@@ -1,4 +1,4 @@
-import { act, render, screen } from '@testing-library/react'
+import { act, render, screen, within } from '@testing-library/react'
 import { beforeEach, describe, expect, it } from 'vitest'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
 import { http, HttpResponse } from 'msw'
@@ -119,5 +119,42 @@ describe('MyEquipmentPage assigned-edge readiness view (T033/T047)', () => {
     expect(screen.getByText('2026-03-29 10:15 UTC')).toBeInTheDocument()
     expect(screen.getByText('2026-03-28 22:05 UTC')).toBeInTheDocument()
     expect(screen.getByText('2026-03-28 21:45 UTC')).toBeInTheDocument()
+  })
+
+  it('renders canonical lifecycle and availability rows for assigned blocked edges on /hub/edge', async () => {
+    server.use(
+      http.get('/api/edge-servers', () =>
+        HttpResponse.json({
+          status: 'success',
+          data: [
+            {
+              _id: 'edge-active',
+              name: 'Active Edge',
+              lifecycleState: 'Active',
+              availability: { online: true, lastSeenAt: '2026-04-19T10:00:00.000Z' },
+            },
+            {
+              _id: 'edge-blocked',
+              name: 'Blocked Edge',
+              lifecycleState: 'Blocked',
+              availability: { online: false, lastSeenAt: '2026-04-19T09:30:00.000Z' },
+            },
+          ],
+        }),
+      ),
+    )
+
+    mount('/hub/edge')
+
+    const blockedCard = (await screen.findByText('Blocked Edge')).closest('article')
+    expect(blockedCard).not.toBeNull()
+
+    const card = within(blockedCard as HTMLElement)
+    expect(card.getByText('Состояние')).toBeInTheDocument()
+    expect(card.getAllByText('Заблокирован')).toHaveLength(2)
+    expect(card.getByText('Доступность')).toBeInTheDocument()
+    expect(card.getAllByText('Не в сети')).toHaveLength(2)
+    expect(card.getByText('Последний сигнал')).toBeInTheDocument()
+    expect(card.getByText('2026-04-19 09:30 UTC')).toBeInTheDocument()
   })
 })
