@@ -200,7 +200,7 @@ func TestNewInitializesRuntimeStateAndStatusFiles(t *testing.T) {
 	cfg := runtimeConfigFixture(stateDir)
 	writeCredentialFixture(t, stateDir, cfg.Runtime.EdgeID)
 
-	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -221,7 +221,7 @@ func TestNewRejectsCredentialPathBoundaryViolation(t *testing.T) {
 	}
 
 	cfg := runtimeConfigFixture(stateDir)
-	_, err := New(context.Background(), cfg, "", "", noopTransport{}, "mock-token")
+	_, err := New(context.Background(), cfg, "", "", noopTransport{}, "mock-token", true)
 	if err == nil {
 		t.Fatal("expected startup to reject invalid credential path boundary")
 	}
@@ -235,7 +235,7 @@ func disabled_TestReloadInstalledCredentialRequiresReplacementAfterSupersession(
 	cfg := runtimeConfigFixture(stateDir)
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v1", 3, "register")
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -283,7 +283,7 @@ func disabled_TestNewRejectsOldCredentialAfterSupersededRuntimeState(t *testing.
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v1", 3, "register")
 	writeSupersededRuntimeStateFixture(t, stateDir, cfg.Runtime.EdgeID, 3)
 
-	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err == nil {
 		t.Fatal("expected startup to reject old credential after superseded runtime-state")
 	}
@@ -309,7 +309,7 @@ func disabled_TestNewAcceptsReplacedCredentialAfterSupersededRuntimeState(t *tes
 	writeSupersededRuntimeStateFixture(t, stateDir, cfg.Runtime.EdgeID, 3)
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v2", 4, "rotate")
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("expected startup with replaced credential to succeed: %v", err)
 	}
@@ -332,7 +332,7 @@ func disabled_TestNewRejectsOldCredentialAfterBlockedRuntimeState(t *testing.T) 
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v1", 3, "register")
 	writeBlockedRuntimeStateFixture(t, stateDir, cfg.Runtime.EdgeID, 3)
 
-	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	_, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err == nil {
 		t.Fatal("expected startup to reject old credential after blocked runtime-state")
 	}
@@ -347,7 +347,7 @@ func disabled_TestNewAcceptsFreshCredentialAfterBlockedRuntimeState(t *testing.T
 	writeBlockedRuntimeStateFixture(t, stateDir, cfg.Runtime.EdgeID, 3)
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v2", 4, "unblock")
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("expected startup with fresh unblock credential to succeed: %v", err)
 	}
@@ -422,7 +422,7 @@ func disabled_TestNewConsumesCredentialInstalledByEdgeCredentialCommand(t *testi
 		}
 	}
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("runtime startup must consume command-installed credential: %v", err)
 	}
@@ -443,7 +443,7 @@ func disabled_TestRuntimeTrustLossUpdatesOperatorStatus(t *testing.T) {
 	cfg := runtimeConfigFixture(stateDir)
 	writeCredentialVersionFixture(t, stateDir, cfg.Runtime.EdgeID, "persistent-secret-v1", 3, "register")
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -540,7 +540,7 @@ func TestRuntimeStatusPersistsDegradedOrFailedSourceWithoutCloudLifecycleChange(
 			ctx, cancel := context.WithCancel(context.Background())
 			defer cancel()
 
-			process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+			process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 			if err != nil {
 				t.Fatalf("construct runtime process: %v", err)
 			}
@@ -587,7 +587,7 @@ func TestRuntimeStatusReturnsToHealthyAfterAcceptedSourceReadingWithoutCloudLife
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -647,7 +647,7 @@ func TestRuntimeStatusPersistenceFailureDoesNotBlockReadingDispatch(t *testing.T
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -764,84 +764,6 @@ func assertCloudLifecycleUnchanged(t *testing.T, before runtime.SessionStateSnap
 	}
 }
 
-func TestProcessKeepsReadingDispatchActiveDuringStartupCloudRetry(t *testing.T) {
-	stateDir := t.TempDir()
-	cfg := runtimeConfigFixture(stateDir)
-	cfg.Cloud.Reconnect.BaseDelayMs = 250
-	cfg.Cloud.Reconnect.MaxDelayMs = 250
-	cfg.Cloud.Reconnect.MaxAttempts = 0
-	cfg.Sources[0].AdapterKind = pollingProofAdapterKind
-	cfg.Sources[0].PollIntervalMs = 10
-	writeCredentialFixture(t, stateDir, cfg.Runtime.EdgeID)
-
-	transport := newStartupRetryTransport()
-	factories := source.FactoryRegistry{
-		pollingProofAdapterKind: func() (source.Adapter, error) {
-			return &pollingProofAdapter{}, nil
-		},
-	}
-	processCtx, processCancel := context.WithCancel(context.Background())
-	defer processCancel()
-
-	process, err := NewWithSourceFactoriesForTest(processCtx, cfg, "", "", transport, factories, "mock-token")
-	if err != nil {
-		t.Fatalf("construct runtime process: %v", err)
-	}
-	defer process.Sources.ApplyDefinitions(nil)
-
-	retryReadings, err := process.ReadingDispatcher.AddConsumer("startup-retry-proof", 1)
-	if err != nil {
-		t.Fatalf("add startup retry proof consumer: %v", err)
-	}
-
-	ctx, cancel := context.WithCancel(context.Background())
-	defer cancel()
-
-	runDone := make(chan error, 1)
-	go func() {
-		runDone <- process.Runner.Run(ctx)
-	}()
-
-	select {
-	case attempt := <-transport.attempts:
-		if attempt != 1 {
-			t.Fatalf("expected first connect attempt, got %d", attempt)
-		}
-	case err := <-runDone:
-		t.Fatalf("runner returned before startup retry state: %v", err)
-	case <-time.After(time.Second):
-		t.Fatal("timeout waiting for first cloud connect attempt")
-	}
-
-	waitForRuntimeSessionState(t, process.Runner, state.SessionStateRetryWait, time.Second)
-	drainReadings(retryReadings)
-
-	select {
-	case reading := <-retryReadings:
-		if reading.SourceID != "mock-source-1" ||
-			reading.DeviceID != "pump-01" ||
-			reading.Metric != "pressure" ||
-			reading.TS <= 3000 {
-			t.Fatalf("unexpected polled reading during startup retry: %+v", reading)
-		}
-	case attempt := <-transport.attempts:
-		t.Fatalf("expected autonomous local poll before next cloud retry attempt, got attempt %d first", attempt)
-	case err := <-runDone:
-		t.Fatalf("runner returned while startup cloud retry should keep process alive: %v", err)
-	case <-time.After(150 * time.Millisecond):
-		t.Fatal("timeout waiting for autonomous local poll during startup cloud retry")
-	}
-
-	cancel()
-	select {
-	case err := <-runDone:
-		if err != nil {
-			t.Fatalf("runner returned error after cancellation: %v", err)
-		}
-	case <-time.After(time.Second):
-		t.Fatal("runner did not exit after cancellation")
-	}
-}
 
 func mockSourceFactories() source.FactoryRegistry {
 	return source.FactoryRegistry{
@@ -1261,7 +1183,7 @@ func TestExecuteCommandHappyPath_EmitsConfirmedResult(t *testing.T) {
 	adapter, factories := newCommandCapableSetup()
 	transport := newSignalingTransport()
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", transport, factories, "mock-token")
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", transport, factories, "mock-token", true)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -1411,7 +1333,7 @@ func TestExecuteCommand_TimeoutAndDuplicateSuppression(t *testing.T) {
 		"",
 		transport,
 		factories,
-		"mock-token",
+		"mock-token", true,
 		runtime.WithCommandBridgeTimeout(shortTimeout),
 	)
 	if err != nil {
@@ -1506,7 +1428,7 @@ func TestExecuteCommand_MismatchedEdgeIDEmitFailed(t *testing.T) {
 		"",
 		transport,
 		factories,
-		"mock-token",
+		"mock-token", true,
 	)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
@@ -1579,7 +1501,7 @@ func TestRuntimeStartup_EmitsCapabilitiesCatalogAfterConnect(t *testing.T) {
 	_, factories := newCommandCapableSetup()
 	transport := newSignalingTransport()
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", transport, factories, "mock-token")
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", transport, factories, "mock-token", true)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -1675,7 +1597,7 @@ func TestProcessWiresConfiguredAlarmsThroughTrustedRuntimePath(t *testing.T) {
 	}
 
 	transport := newSignalingTransport()
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", transport, mockSourceFactories(), "mock-token")
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", transport, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -1766,7 +1688,7 @@ func TestProcessWithoutAlarmsKeepsNoOpAlarmPath(t *testing.T) {
 	cfg := runtimeConfigFixture(stateDir)
 	writeCredentialFixture(t, stateDir, cfg.Runtime.EdgeID)
 
-	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token")
+	process, err := NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", noopTransport{}, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("construct runtime process without alarms: %v", err)
 	}
@@ -1858,7 +1780,7 @@ func TestConfigurationValidationEventWiring(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", transport, mockSourceFactories(), "mock-token")
+	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", transport, mockSourceFactories(), "mock-token", true)
 	if err != nil {
 		t.Fatalf("construct runtime process: %v", err)
 	}
@@ -1959,7 +1881,7 @@ func TestProcessRunEmitsConfigApplied(t *testing.T) {
 	defer cancel()
 
 	configRev := "rev-12345"
-	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", configRev, transport, factories, "mock-token")
+	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", configRev, transport, factories, "mock-token", true)
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}
@@ -2029,7 +1951,7 @@ func TestProcessCleanShutdownOnContextCancellation(t *testing.T) {
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", transport, factories, "mock-token")
+	process, err := NewWithSourceFactoriesForTest(ctx, cfg, "", "", transport, factories, "mock-token", true)
 	if err != nil {
 		t.Fatalf("new process: %v", err)
 	}

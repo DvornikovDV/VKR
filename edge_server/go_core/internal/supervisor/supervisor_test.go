@@ -178,8 +178,8 @@ func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
 
 	cloudResp := &supervisor.NodeConfigsResponseDTO{
 		Configs: []supervisor.EdgeConfigDTO{
-			{NodeID: "vps-1", EdgeID: "edge-1", Config: cfgRaw1},
-			{NodeID: "vps-1", EdgeID: "edge-2", Config: cfgRaw2},
+			{NodeID: "vps-1", EdgeID: "edge-1", Config: string(cfgRaw1)},
+			{NodeID: "vps-1", EdgeID: "edge-2", Config: string(cfgRaw2)},
 		},
 		Tokens: map[string]string{
 			"edge-1": "token-1",
@@ -193,7 +193,7 @@ func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
 		"edge-2": {edgeID: "edge-2"},
 	}
 
-	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error) {
+	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
 		var cfg config.Config
 		if err := json.Unmarshal(cfgRaw, &cfg); err != nil {
 			return nil, err
@@ -211,7 +211,7 @@ func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
 		}
 
 		appCtx, appCancel := context.WithCancel(ctx)
-		process, err := runtimeapp.NewWithSourceFactoriesForTest(appCtx, cfg, "", "", tr, mockFactories, sessionToken)
+		process, err := runtimeapp.NewWithSourceFactoriesForTest(appCtx, cfg, "", "", tr, mockFactories, sessionToken, true)
 		if err != nil {
 			appCancel()
 			return nil, err
@@ -320,7 +320,7 @@ func TestSupervisor_InternalStopAPI(t *testing.T) {
 
 	cloudResp := &supervisor.NodeConfigsResponseDTO{
 		Configs: []supervisor.EdgeConfigDTO{
-			{NodeID: "vps-1", EdgeID: "edge-1", Config: []byte("{}")},
+			{NodeID: "vps-1", EdgeID: "edge-1", Config: "{}"},
 		},
 		Tokens: map[string]string{
 			"edge-1": "token-1",
@@ -330,7 +330,7 @@ func TestSupervisor_InternalStopAPI(t *testing.T) {
 	mockCloud := &mockCloudClient{resp: cloudResp}
 
 	spawnerCancelCalled := false
-	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error) {
+	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
 		return func() {
 			spawnerCancelCalled = true
 		}, nil
@@ -380,7 +380,7 @@ func TestSupervisor_InternalApplyAPI(t *testing.T) {
 
 	spawnerCancelCalled := false
 	spawnerCalledCount := 0
-	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error) {
+	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
 		spawnerCalledCount++
 		return func() {
 			spawnerCancelCalled = true
@@ -476,7 +476,7 @@ func TestSupervisor_InternalApplyAPI_Negative(t *testing.T) {
 	}
 
 	spawnerCalledCount := 0
-	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error) {
+	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
 		spawnerCalledCount++
 		return func() {}, nil
 	}

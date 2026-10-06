@@ -64,7 +64,7 @@ func disabled_TestT015ProductionModbusRTUTelemetryPipeline(t *testing.T) {
 	ctx, cancel := context.WithCancel(context.Background())
 	defer cancel()
 
-	process, err := runtimeapp.New(ctx, cfg, "", "", transport, getMockToken(t, cfg.Runtime.StateDir))
+	process, err := runtimeapp.New(ctx, cfg, "", "", transport, getMockToken(t, cfg.Runtime.StateDir), true)
 	if err != nil {
 		t.Fatalf("construct production runtime app with modbus_rtu source: %v", err)
 	}
@@ -129,7 +129,7 @@ func TestT020ProductionRuntimeRejectsMockAdapterKindByDefault(t *testing.T) {
 		t.Fatalf("load mock runtime config: %v", err)
 	}
 
-	_, err = runtimeapp.New(context.Background(), cfg, "", "", noopTransport{}, getMockToken(t, cfg.Runtime.StateDir))
+	_, err = runtimeapp.New(context.Background(), cfg, "", "", noopTransport{}, getMockToken(t, cfg.Runtime.StateDir), true)
 	if err == nil {
 		t.Fatal("expected production runtime app to reject mock adapter kind")
 	}

@@ -29,7 +29,7 @@ func TestReproTaskT001RuntimeFixtureConfigLoadsThroughRuntimeOwnedPath(t *testin
 		mockadapter.Kind: func() (source.Adapter, error) {
 			return mockadapter.New(), nil
 		},
-	}, getMockToken(t, cfg.Runtime.StateDir))
+	}, getMockToken(t, cfg.Runtime.StateDir), true)
 	if err != nil {
 		t.Fatalf("consume runtime fixture config through runtime app wiring: %v", err)
 	}

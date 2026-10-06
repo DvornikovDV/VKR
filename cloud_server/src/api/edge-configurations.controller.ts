@@ -4,6 +4,7 @@ import { edgeConfigurationsService } from '../services/edge-configurations.servi
 import { ENV } from '../config/env';
 import crypto from 'crypto';
 import { generateEdgeSessionToken } from '../services/edge-lifecycle.domain';
+import { EdgeServer } from '../models/EdgeServer';
 
 export class EdgeConfigurationsController {
     static async submitConfiguration(req: AuthRequest, res: Response): Promise<void> {
@@ -28,6 +29,10 @@ export class EdgeConfigurationsController {
             const requestedBy = req.user!.userId;
             const payloadFingerprint = crypto.createHash('sha256').update(yamlPayload).digest('hex');
 
+            // Fetch EdgeServer to get pollingEnabled state
+            const edgeServer = await EdgeServer.findById(edgeId).select('pollingEnabled').lean().exec();
+            const pollingEnabled = edgeServer?.pollingEnabled !== false;
+
             // Send configuration to Edge Supervisor via HTTP
             let supervisorResponse: globalThis.Response;
             try {
@@ -38,6 +43,7 @@ export class EdgeConfigurationsController {
                         'Content-Type': 'application/x-yaml',
                         'Authorization': `Bearer ${ENV.INFRA_TOKEN || ''}`,
                         'X-Session-Token': generateEdgeSessionToken(edgeId, '30d'),
+                        'X-Polling-Enabled': pollingEnabled ? 'true' : 'false',
                     },
                     body: yamlPayload,
                 });

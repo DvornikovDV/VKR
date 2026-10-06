@@ -58,7 +58,7 @@ func TestProcessBindsCommandBridge(t *testing.T) {
 		"mock": func() (source.Adapter, error) { return nil, nil },
 	}
 
-	process, err := runtimeapp.NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", dummyTransport{}, factories, "mock-token")
+	process, err := runtimeapp.NewWithSourceFactoriesForTest(context.Background(), cfg, "", "", dummyTransport{}, factories, "mock-token", true)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}

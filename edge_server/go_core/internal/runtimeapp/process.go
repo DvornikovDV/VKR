@@ -29,12 +29,12 @@ type Process struct {
 	sourceConfigRevision string
 }
 
-func New(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, sessionToken string) (*Process, error) {
-	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, productionSourceFactories(), sessionToken)
+func New(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, sessionToken string, pollingEnabled bool) (*Process, error) {
+	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, productionSourceFactories(), sessionToken, pollingEnabled)
 }
 
-func NewWithSourceFactoriesForTest(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, sessionToken string, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
-	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, factories, sessionToken, bridgeOpts...)
+func NewWithSourceFactoriesForTest(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, sessionToken string, pollingEnabled bool, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
+	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, factories, sessionToken, pollingEnabled, bridgeOpts...)
 }
 
 func productionSourceFactories() source.FactoryRegistry {
@@ -48,7 +48,7 @@ func productionSourceFactories() source.FactoryRegistry {
 	}
 }
 
-func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, sessionToken string, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
+func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, sessionToken string, pollingEnabled bool, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("runtime app context is required")
 	}
@@ -115,7 +115,7 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 		}()
 		return done, nil
 	}
-	if err := runner.BindPolling(pollingStart, true); err != nil {
+	if err := runner.BindPolling(pollingStart, pollingEnabled); err != nil {
 		return nil, err
 	}
 	capabilitiesCatalog, err := runtime.BuildCapabilitiesCatalog(cfg.Runtime.EdgeID, definitions)

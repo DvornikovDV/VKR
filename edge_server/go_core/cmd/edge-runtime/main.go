@@ -42,7 +42,7 @@ func main() {
 
 		cloudClient := supervisor.NewHTTPCloudClient(cloudURL)
 
-		spawner := func(spawnCtx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error) {
+		spawner := func(spawnCtx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
 			validated, err := edgeconfig.ValidateConfig(cfgRaw)
 			if err != nil {
 				return nil, fmt.Errorf("validate config: %w", err)
@@ -54,7 +54,7 @@ func main() {
 			}
 
 			appCtx, appCancel := context.WithCancel(spawnCtx)
-			process, err := runtimeapp.New(appCtx, cfg, "", validated.Revision, transport, sessionToken)
+			process, err := runtimeapp.New(appCtx, cfg, "", validated.Revision, transport, sessionToken, pollingEnabled)
 			if err != nil {
 				appCancel()
 				return nil, fmt.Errorf("setup runtime app: %w", err)
@@ -126,7 +126,7 @@ func main() {
 		return
 	}
 
-	process, err := runtimeapp.New(ctx, cfg, configPath, validated.Revision, transport, credential.CredentialSecret)
+	process, err := runtimeapp.New(ctx, cfg, configPath, validated.Revision, transport, credential.CredentialSecret, true)
 	if err != nil {
 		exitWithError(interactive, "edge runtime app setup failed: %v", err)
 		return

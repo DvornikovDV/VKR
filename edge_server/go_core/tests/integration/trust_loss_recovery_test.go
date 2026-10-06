@@ -779,7 +779,7 @@ func startT021RuntimeProcess(
 	}
 
 	ctx, cancel := context.WithCancel(context.Background())
-	process, err := runtimeapp.New(ctx, cfg, "", "", transport, getMockToken(t, cfg.Runtime.StateDir))
+	process, err := runtimeapp.New(ctx, cfg, "", "", transport, getMockToken(t, cfg.Runtime.StateDir), true)
 	if err != nil {
 		cancel()
 		t.Fatalf("construct runtime app: %v", err)

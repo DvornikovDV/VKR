@@ -369,7 +369,7 @@ func disabled_TestT026RuntimeStartupHandlesBlockedWithoutRetryOrOnboardingFallba
 	defer cancel()
 	process, err := runtimeapp.NewWithSourceFactoriesForTest(ctx, cfg, "", "", transport, source.FactoryRegistry{
 		"smoke_noop": func() (source.Adapter, error) { return t026NoopAdapter{}, nil },
-	}, getMockToken(t, cfg.Runtime.StateDir))
+	}, getMockToken(t, cfg.Runtime.StateDir), true)
 	if err != nil {
 		t.Fatalf("construct runtime app: %v", err)
 	}

@@ -12,7 +12,7 @@ import (
 	"edge_server/go_core/internal/edgeconfig"
 )
 
-type ProcessSpawner func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string) (context.CancelFunc, error)
+type ProcessSpawner func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error)
 
 type Supervisor struct {
 	mu          sync.Mutex
@@ -51,7 +51,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			continue
 		}
 
-		cancel, err := s.spawner(ctx, []byte(cfgDTO.Config), cfgDTO.EdgeID, token)
+		cancel, err := s.spawner(ctx, []byte(cfgDTO.Config), cfgDTO.EdgeID, token, cfgDTO.IsPollingEnabled())
 		if err != nil {
 			log.Printf("supervisor: failed to spawn process for edgeId %q: %v", cfgDTO.EdgeID, err)
 			continue
@@ -110,6 +110,12 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			return
 		}
 
+		pollingEnabledHeader := r.Header.Get("X-Polling-Enabled")
+		pollingEnabled := true
+		if pollingEnabledHeader == "false" {
+			pollingEnabled = false
+		}
+
 		s.mu.Lock()
 		defer s.mu.Unlock()
 
@@ -120,7 +126,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 		}
 
 		// Launch the new process using context.Background() so it outlives the HTTP request
-		cancelFunc, err := s.spawner(context.Background(), body, edgeID, token)
+		cancelFunc, err := s.spawner(context.Background(), body, edgeID, token, pollingEnabled)
 		if err != nil {
 			http.Error(w, fmt.Sprintf("failed to spawn: %v", err), http.StatusInternalServerError)
 			return

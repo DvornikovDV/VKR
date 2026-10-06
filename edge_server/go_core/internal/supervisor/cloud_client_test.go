@@ -33,7 +33,7 @@ func TestHTTPCloudClient_FetchConfigs(t *testing.T) {
 					{
 						"nodeId": "test-node",
 						"edgeId": "edge-1",
-						"config": {"some": "data"}
+						"config": "{\"some\": \"data\"}"
 					}
 				],
 				"tokens": {
@@ -57,7 +57,7 @@ func TestHTTPCloudClient_FetchConfigs(t *testing.T) {
 		}
 
 		var configData map[string]interface{}
-		if err := json.Unmarshal(resp.Configs[0].Config, &configData); err != nil {
+		if err := json.Unmarshal([]byte(resp.Configs[0].Config), &configData); err != nil {
 			t.Fatalf("failed to unmarshal config: %v", err)
 		}
 		if configData["some"] != "data" {
