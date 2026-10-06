@@ -9,6 +9,7 @@ import type {
     EdgeStatusRecord,
     UserEdgeServerRecord,
 } from '../types';
+import { getIO, getConnectedEdgeSocketCount } from '../socket/io';
 
 function requireUser(req: AuthRequest): { userId: string; role: string } {
     if (!req.user) {
@@ -254,6 +255,55 @@ async function deleteEdgeServer(
     }
 }
 
+async function controlPolling(
+    req: AuthRequest,
+    res: Response,
+    next: NextFunction,
+): Promise<void> {
+    try {
+        const { userId } = requireUser(req);
+        const edgeId = requireEdgeId(req);
+        const body = req.body as { enabled?: unknown };
+        
+        if (typeof body.enabled !== 'boolean') {
+            throw new AppError('enabled is required and must be a boolean', 400);
+        }
+
+        // Validate user access to the edge server
+        const { EdgeServer } = await import('../models/EdgeServer');
+        const edgeServer = await EdgeServer.findById(edgeId).exec();
+        if (!edgeServer) {
+            throw new AppError('Edge server not found', 404);
+        }
+
+        const isTrusted = edgeServer.trustedUsers.some((uid) => uid.toString() === userId);
+        if (!isTrusted) {
+            throw new AppError('Edge server is not in user trusted list', 403);
+        }
+
+        edgeServer.pollingEnabled = body.enabled;
+        await edgeServer.save();
+
+        const { getActiveTrustedEdgeSocket } = await import('../socket/events/edge');
+        const socket = getActiveTrustedEdgeSocket(edgeId);
+        if (socket) {
+            socket.emit('polling_control', { enabled: body.enabled });
+        }
+
+        const io = getIO();
+        io.to(edgeId).emit('edge_status', {
+            edgeId,
+            online: getConnectedEdgeSocketCount(edgeId) > 0,
+            lastSeenAt: edgeServer.availability.lastSeenAt?.toISOString() ?? null,
+            pollingEnabled: body.enabled
+        });
+
+        res.status(200).json({ status: 'success', data: { pollingEnabled: body.enabled } });
+    } catch (err) {
+        next(err);
+    }
+}
+
 export const EdgeServersController = {
     listEdgeServers,
     listAdminEdgeServers,
@@ -266,4 +316,5 @@ export const EdgeServersController = {
     blockEdgeServer,
     unblockEdgeServer,
     deleteEdgeServer,
+    controlPolling,
 };

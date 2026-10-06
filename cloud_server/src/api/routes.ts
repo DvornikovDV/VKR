@@ -57,6 +57,7 @@ apiRouter.post(
 );
 apiRouter.get('/edge-servers/:edgeId/catalog', authMiddleware, requireRole('USER'), EdgeServersController.getEdgeServerCatalog);
 apiRouter.get('/edge-servers/:edgeId/ping', authMiddleware, requireRole('ADMIN'), EdgeServersController.pingEdgeServer);
+apiRouter.post('/edge-servers/:edgeId/polling-control', authMiddleware, requireRole('USER'), EdgeServersController.controlPolling);
 
 // ── Admin: Edge Server Configuration (ADMIN only) ─────────────────────────
 import { EdgeConfigurationsController } from './edge-configurations.controller';
