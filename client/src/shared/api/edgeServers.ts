@@ -12,6 +12,7 @@ export {
   submitEdgeConfiguration,
   getEdgeConfigurationOperation,
   deleteEdgeServer,
+  setEdgePollingStatus,
 } from './edgeServersCanonical'
 
 export type {

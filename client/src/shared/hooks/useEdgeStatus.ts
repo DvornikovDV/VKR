@@ -15,6 +15,7 @@ interface UseEdgeStatusOptions {
 export interface EdgeStatusSnapshot {
   online: boolean | null
   lastSeenAt: string | null
+  pollingEnabled?: boolean
 }
 
 interface UseEdgeStatusResult {
@@ -35,6 +36,7 @@ const UNKNOWN_SNAPSHOT: EdgeStatusSnapshot = {
 export function useEdgeStatus(options: UseEdgeStatusOptions = {}): UseEdgeStatusResult {
   const { edgeIds, fallbackPollMs = 5000, scope = 'auto' } = options
   const wsEdgeStatusById = useTelemetryStore((state) => state.edgeStatusById)
+  const wsEdgePollingStatusById = useTelemetryStore((state) => state.edgePollingStatusById)
   const wsConnected = useTelemetryStore((state) => state.isConnected)
   const edgeIdsKey = edgeIds?.join('|') ?? ''
 
@@ -92,6 +94,7 @@ export function useEdgeStatus(options: UseEdgeStatusOptions = {}): UseEdgeStatus
       merged[edgeId] = {
         online: snapshot.online,
         lastSeenAt: snapshot.lastSeenAt,
+        pollingEnabled: snapshot.pollingEnabled,
       }
     }
 
@@ -100,6 +103,7 @@ export function useEdgeStatus(options: UseEdgeStatusOptions = {}): UseEdgeStatus
       merged[edgeId] = {
         online,
         lastSeenAt: previous.lastSeenAt,
+        pollingEnabled: wsEdgePollingStatusById[edgeId] ?? previous.pollingEnabled,
       }
     }
 
@@ -113,7 +117,7 @@ export function useEdgeStatus(options: UseEdgeStatusOptions = {}): UseEdgeStatus
     }
 
     return filtered
-  }, [edgeIds, restEdgeSnapshotById, wsEdgeStatusById])
+  }, [edgeIds, restEdgeSnapshotById, wsEdgeStatusById, wsEdgePollingStatusById])
 
   const edgeStatusById = useMemo(() => {
     const legacy: Record<string, boolean> = {}

@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
-import { getAssignedEdgeServers, type AssignedEdgeServer } from '@/shared/api/edgeServers'
+import { getAssignedEdgeServers, setEdgePollingStatus, type AssignedEdgeServer } from '@/shared/api/edgeServers'
 import {
   getEdgeAvailabilityBadgeClass,
   getEdgeAvailabilityDisplayLabel,
@@ -43,6 +43,8 @@ export function MyEquipmentPage() {
   const [isLoading, setIsLoading] = useState(true)
   const [isRefreshing, setIsRefreshing] = useState(false)
   const [error, setError] = useState<string | null>(null)
+  
+  const [targetPollingStates, setTargetPollingStates] = useState<Record<string, boolean>>({})
 
   const edgeIds = useMemo(() => assignedEdges.map((edge) => edge._id), [assignedEdges])
   const {
@@ -88,6 +90,21 @@ export function MyEquipmentPage() {
     setIsRefreshing(true)
     await Promise.all([loadAssignedEdges(), refreshEdgeStatus()])
     setIsRefreshing(false)
+  }
+
+  async function handleTogglePolling(edgeId: string, targetState: boolean) {
+    setTargetPollingStates((prev) => ({ ...prev, [edgeId]: targetState }))
+    setError(null)
+    try {
+      await setEdgePollingStatus(edgeId, targetState)
+    } catch (err) {
+      setError(toErrorMessage(err, 'Не удалось изменить состояние опроса.'))
+      setTargetPollingStates((prev) => {
+        const next = { ...prev }
+        delete next[edgeId]
+        return next
+      })
+    }
   }
 
   return (
@@ -136,33 +153,67 @@ export function MyEquipmentPage() {
             const availabilityLabel = getEdgeAvailabilityLabel(availability.online)
             const availabilityDisplayLabel = getEdgeAvailabilityDisplayLabel(availabilityLabel)
             const lifecycleDisplayLabel = getEdgeLifecycleDisplayLabel(edge.lifecycleState)
+            
+            const effectivePollingEnabled = snapshot.pollingEnabled ?? edge.pollingEnabled
+            const targetState = targetPollingStates[edge._id]
+            const isPending = targetState !== undefined && targetState !== effectivePollingEnabled
+
             return (
               <article
                 key={edge._id}
-                className="rounded-lg border border-[var(--color-surface-border)] bg-[var(--color-surface-100)] p-4"
+                className="flex flex-col justify-between rounded-lg border border-[var(--color-surface-border)] bg-[var(--color-surface-100)] p-4"
               >
-                <div className="flex flex-wrap items-center justify-between gap-2">
-                  <h2 className="text-base font-semibold text-white">{edge.name}</h2>
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className={getEdgeLifecycleBadgeClass(edge.lifecycleState)}>{lifecycleDisplayLabel}</span>
-                    <span className={getEdgeAvailabilityBadgeClass(availability.online)}>{availabilityDisplayLabel}</span>
+                <div>
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <h2 className="text-base font-semibold text-white">{edge.name}</h2>
+                    <div className="flex flex-wrap items-center gap-2">
+                      {!effectivePollingEnabled && (
+                        <span className="inline-flex items-center rounded-full bg-[var(--color-danger)]/10 px-2 py-0.5 text-xs font-medium text-[var(--color-danger)] ring-1 ring-inset ring-[var(--color-danger)]/20">
+                          Остановлен пользователем
+                        </span>
+                      )}
+                      <span className={getEdgeLifecycleBadgeClass(edge.lifecycleState)}>{lifecycleDisplayLabel}</span>
+                      <span className={getEdgeAvailabilityBadgeClass(availability.online)}>{availabilityDisplayLabel}</span>
+                    </div>
                   </div>
-                </div>
 
-                <dl className="mt-3 space-y-1 text-xs text-[#cbd5e1]">
-                  <div className="flex items-center justify-between gap-2">
-                    <dt className="text-[#94a3b8]">Состояние</dt>
-                    <dd>{lifecycleDisplayLabel}</dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <dt className="text-[#94a3b8]">Доступность</dt>
-                    <dd>{availabilityDisplayLabel}</dd>
-                  </div>
-                  <div className="flex items-center justify-between gap-2">
-                    <dt className="text-[#94a3b8]">Последний сигнал</dt>
-                    <dd>{formatUtcTimestamp(availability.lastSeenAt)}</dd>
-                  </div>
-                </dl>
+                  <dl className="mt-3 space-y-1 text-xs text-[#cbd5e1]">
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[#94a3b8]">Состояние</dt>
+                      <dd>{lifecycleDisplayLabel}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[#94a3b8]">Доступность</dt>
+                      <dd>{availabilityDisplayLabel}</dd>
+                    </div>
+                    <div className="flex items-center justify-between gap-2">
+                      <dt className="text-[#94a3b8]">Последний сигнал</dt>
+                      <dd>{formatUtcTimestamp(availability.lastSeenAt)}</dd>
+                    </div>
+                  </dl>
+                </div>
+                
+                <div className="mt-4 flex justify-end border-t border-[var(--color-surface-border)] pt-4">
+                  {effectivePollingEnabled ? (
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => void handleTogglePolling(edge._id, false)}
+                      className="rounded-md bg-[var(--color-danger)]/10 px-3 py-1.5 text-sm font-medium text-[var(--color-danger)] hover:bg-[var(--color-danger)]/20 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isPending ? 'Остановка...' : 'Остановить опрос'}
+                    </button>
+                  ) : (
+                    <button
+                      type="button"
+                      disabled={isPending}
+                      onClick={() => void handleTogglePolling(edge._id, true)}
+                      className="rounded-md bg-[var(--color-primary)]/10 px-3 py-1.5 text-sm font-medium text-[var(--color-primary)] hover:bg-[var(--color-primary)]/20 disabled:cursor-not-allowed disabled:opacity-50"
+                    >
+                      {isPending ? 'Запуск...' : 'Запустить опрос'}
+                    </button>
+                  )}
+                </div>
               </article>
             )
           })}

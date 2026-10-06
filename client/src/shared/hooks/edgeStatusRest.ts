@@ -8,6 +8,7 @@ export type EdgeStatusScope = 'auto' | 'admin' | 'trusted'
 export interface EdgeStatusRestSnapshot {
   online: boolean
   lastSeenAt: string | null
+  pollingEnabled?: boolean
 }
 
 function toSnapshot(value: {
@@ -15,10 +16,12 @@ function toSnapshot(value: {
     online: boolean
     lastSeenAt: string | null
   }
+  pollingEnabled?: boolean
 }): EdgeStatusRestSnapshot {
   return {
     online: value.availability.online,
     lastSeenAt: value.availability.lastSeenAt,
+    pollingEnabled: value.pollingEnabled,
   }
 }
 

@@ -553,3 +553,10 @@ export async function getEdgeConfigurationOperation(
     `/admin/edge-servers/${edgeId}/config/operations/${operationId}`,
   )
 }
+
+export async function setEdgePollingStatus(
+  edgeId: string,
+  enabled: boolean,
+): Promise<{ pollingEnabled: boolean }> {
+  return apiClient.post<{ pollingEnabled: boolean }>(`/edge-servers/${edgeId}/polling-control`, { enabled })
+}

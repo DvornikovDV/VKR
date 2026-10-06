@@ -15,6 +15,7 @@ interface TelemetryUpdateEnvelope {
 interface EdgeStatusPayload {
   edgeId: string
   isOnline: boolean
+  pollingEnabled?: boolean
 }
 
 interface SubscribePayload {
@@ -28,6 +29,7 @@ interface TelemetryState {
   subscribedDiagramId: string | null
   latestValues: Record<string, TelemetryValue>
   edgeStatusById: Record<string, boolean>
+  edgePollingStatusById: Record<string, boolean>
   reconnectAttempt: number
   nextRetryDelayMs: number | null
   subscribe: (payload: SubscribePayload) => void
@@ -110,7 +112,7 @@ const handleIncomingMessage = (
   }
 
   if (
-    eventName === 'edge-status' &&
+    (eventName === 'edge-status' || eventName === 'edge_status') &&
     payload &&
     typeof payload === 'object' &&
     'edgeId' in payload &&
@@ -122,6 +124,12 @@ const handleIncomingMessage = (
         ...useTelemetryStore.getState().edgeStatusById,
         [edgeStatus.edgeId]: Boolean(edgeStatus.isOnline),
       },
+      ...(edgeStatus.pollingEnabled !== undefined ? {
+        edgePollingStatusById: {
+          ...useTelemetryStore.getState().edgePollingStatusById,
+          [edgeStatus.edgeId]: edgeStatus.pollingEnabled,
+        }
+      } : {})
     })
   }
 }
@@ -210,6 +218,7 @@ export const useTelemetryStore = create<TelemetryState>((set) => ({
   subscribedDiagramId: null,
   latestValues: {},
   edgeStatusById: {},
+  edgePollingStatusById: {},
   reconnectAttempt: 0,
   nextRetryDelayMs: null,
 
