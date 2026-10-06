@@ -131,4 +131,26 @@ export class EdgeConfigurationsController {
             return;
         }
     }
+
+    static async getActiveConfiguration(req: AuthRequest, res: Response): Promise<void> {
+        try {
+            const { edgeId } = req.params;
+            const config = await edgeConfigurationsService.getAcceptedConfiguration(edgeId);
+
+            if (!config) {
+                res.status(404).json({ error: 'Active configuration not found' });
+                return;
+            }
+
+            res.status(200).json({
+                payload: config.payload,
+                revision: config.revision,
+            });
+            return;
+        } catch (error: any) {
+            console.error('[edge-config] Get active configuration error:', error);
+            res.status(500).json({ error: 'Internal server error' });
+            return;
+        }
+    }
 }

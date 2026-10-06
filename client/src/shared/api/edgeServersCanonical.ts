@@ -1,4 +1,4 @@
-import { apiClient } from '@/shared/api/client'
+import { apiClient, isApiError } from '@/shared/api/client'
 
 export const EDGE_LIFECYCLE_STATES = ['Active', 'Blocked'] as const
 
@@ -559,4 +559,15 @@ export async function setEdgePollingStatus(
   enabled: boolean,
 ): Promise<{ pollingEnabled: boolean }> {
   return apiClient.post<{ pollingEnabled: boolean }>(`/edge-servers/${edgeId}/polling-control`, { enabled })
+}
+
+export async function getEdgeActiveConfiguration(edgeId: string): Promise<{ payload: string; revision: number } | null> {
+  try {
+    return await apiClient.get<{ payload: string; revision: number }>(`/admin/edge-servers/${edgeId}/config/active`)
+  } catch (error) {
+    if (isApiError(error) && error.status === 404) {
+      return null
+    }
+    throw error
+  }
 }

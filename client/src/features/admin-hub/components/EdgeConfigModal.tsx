@@ -1,5 +1,6 @@
 import React, { useState, useEffect } from 'react'
 import { useEdgeConfigUpload } from '../hooks/useEdgeConfigUpload'
+import { getEdgeActiveConfiguration } from '@/shared/api/edgeServers'
 
 interface EdgeConfigModalProps {
   edgeId: string
@@ -53,20 +54,49 @@ export function EdgeConfigModal({
   onClose,
 }: EdgeConfigModalProps) {
   const [yamlContent, setYamlContent] = useState(() => getDefaultTemplate())
+  const [isFetchingConfig, setIsFetchingConfig] = useState(false)
   const { state: uploadState, submit: onSubmit, reset: onReset } = useEdgeConfigUpload(edgeId)
 
   useEffect(() => {
+    let mounted = true
     if (isOpen) {
-      setYamlContent(getDefaultTemplate())
       onReset()
+      setIsFetchingConfig(true)
+      getEdgeActiveConfiguration(edgeId)
+        .then((config) => {
+          if (!mounted) return
+          if (config && config.payload) {
+            let displayYaml = config.payload
+            const prefix = getSystemPrefix(edgeId)
+            if (displayYaml.startsWith(prefix)) {
+              displayYaml = displayYaml.substring(prefix.length)
+            }
+            setYamlContent(displayYaml)
+          } else {
+            setYamlContent(getDefaultTemplate())
+          }
+        })
+        .catch((err) => {
+          if (!mounted) return
+          console.error('[EdgeConfigModal] Failed to fetch active configuration:', err)
+          setYamlContent(getDefaultTemplate())
+        })
+        .finally(() => {
+          if (mounted) {
+            setIsFetchingConfig(false)
+          }
+        })
     }
-  }, [isOpen, onReset])
+    return () => {
+      mounted = false
+    }
+  }, [isOpen, edgeId, onReset])
 
   if (!isOpen) {
     return null
   }
 
-  const isLoading = uploadState.status === 'submitting' || uploadState.status === 'polling'
+  const isLoading = uploadState.status === 'submitting' || uploadState.status === 'polling' || isFetchingConfig
 
   const handleApply = () => {
     let finalYaml = yamlContent;
@@ -131,13 +161,19 @@ export function EdgeConfigModal({
           <label className="mb-2 block text-sm font-medium text-[#cbd5e1]">
             Содержимое конфигурации
           </label>
-          <textarea
-            value={yamlContent}
-            onChange={(e) => setYamlContent(e.target.value)}
-            disabled={isLoading}
-            className="h-64 w-full rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface-200)] p-3 text-sm text-white font-mono placeholder:text-[#64748b] focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
-            placeholder="Вставьте конфигурацию или выберите файл..."
-          />
+          {isFetchingConfig ? (
+            <div className="flex h-64 w-full items-center justify-center rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface-200)] p-3 text-sm text-[#94a3b8]">
+              Загрузка активной конфигурации...
+            </div>
+          ) : (
+            <textarea
+              value={yamlContent}
+              onChange={(e) => setYamlContent(e.target.value)}
+              disabled={isLoading}
+              className="h-64 w-full rounded-md border border-[var(--color-surface-border)] bg-[var(--color-surface-200)] p-3 text-sm text-white font-mono placeholder:text-[#64748b] focus:border-blue-500 focus:outline-none focus:ring-1 focus:ring-blue-500 disabled:opacity-50 disabled:cursor-not-allowed"
+              placeholder="Вставьте конфигурацию или выберите файл..."
+            />
+          )}
         </div>
 
         {uploadState.status === 'error' && (

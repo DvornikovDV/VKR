@@ -73,6 +73,12 @@ apiRouter.get(
     requireRole('ADMIN'),
     EdgeConfigurationsController.getOperationStatus,
 );
+apiRouter.get(
+    '/admin/edge-servers/:edgeId/config/active',
+    authMiddleware,
+    requireRole('ADMIN'),
+    EdgeConfigurationsController.getActiveConfiguration,
+);
 
 // Telemetry history (USER only: trusted Edge access validated inside service)
 apiRouter.get(
