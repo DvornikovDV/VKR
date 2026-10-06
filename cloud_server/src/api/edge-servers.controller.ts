@@ -9,7 +9,7 @@ import type {
     EdgeStatusRecord,
     UserEdgeServerRecord,
 } from '../types';
-import { getIO, getConnectedEdgeSocketCount } from '../socket/io';
+import { getIO } from '../socket/io';
 
 function requireUser(req: AuthRequest): { userId: string; role: string } {
     if (!req.user) {
@@ -264,7 +264,7 @@ async function controlPolling(
         const { userId } = requireUser(req);
         const edgeId = requireEdgeId(req);
         const body = req.body as { enabled?: unknown };
-        
+
         if (typeof body.enabled !== 'boolean') {
             throw new AppError('enabled is required and must be a boolean', 400);
         }
