@@ -43,6 +43,7 @@ export interface DashboardEdgeFixture {
     online: boolean
     lastSeenAt: string | null
   }
+  pollingEnabled?: boolean
 }
 
 export interface UserEdgeTelemetryCapabilityFixture {
@@ -141,12 +142,14 @@ function createDefaultDashboardRestFixtures(): DashboardRestFixtures {
         name: 'Edge A',
         lifecycleState: 'Active',
         availability: { online: true, lastSeenAt: '2026-03-26T10:20:00.000Z' },
+        pollingEnabled: true,
       },
       {
         _id: 'edge-2',
         name: 'Edge B',
         lifecycleState: 'Active',
         availability: { online: false, lastSeenAt: '2026-03-26T10:10:00.000Z' },
+        pollingEnabled: true,
       },
       {
         _id: dashboardVisualBindingProfile.edgeServerId,
@@ -156,6 +159,7 @@ function createDefaultDashboardRestFixtures(): DashboardRestFixtures {
           online: true,
           lastSeenAt: '2026-04-24T08:14:30.000Z',
         },
+        pollingEnabled: true,
       },
     ],
     bindingProfilesByDiagramId: {
@@ -202,18 +206,21 @@ function createDefaultUserEdgeConsumerFixtures(): UserEdgeConsumerFixtures {
         name: 'Online Edge',
         lifecycleState: 'Active',
         availability: { online: true, lastSeenAt: '2026-04-19T10:20:00.000Z' },
+        pollingEnabled: true,
       },
       {
         _id: 'edge-offline',
         name: 'Offline Edge',
         lifecycleState: 'Active',
         availability: { online: false, lastSeenAt: '2026-04-19T10:10:00.000Z' },
+        pollingEnabled: true,
       },
       {
         _id: 'edge-blocked',
         name: 'Blocked Edge',
         lifecycleState: 'Blocked',
         availability: { online: false, lastSeenAt: '2026-04-19T10:00:00.000Z' },
+        pollingEnabled: true,
       },
     ],
     catalogByEdgeId: {

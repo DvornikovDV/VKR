@@ -184,6 +184,40 @@ func (b *CommandBridge) HandleExecuteCommand(ctx context.Context, payload any, c
 	}()
 }
 
+// PollingController is the runtime-owned polling lifecycle surface driven by polling_control.
+type PollingController interface {
+	StartPolling() error
+	StopPolling()
+}
+
+// HandlePollingControl applies a Cloud polling_control command and emits a
+// polling_status confirmation after the state change succeeded.
+func (b *CommandBridge) HandlePollingControl(payload any, controller PollingController, client interface{ EmitPollingStatus(cloud.EdgePollingStatus) error }) {
+	if b == nil || controller == nil || client == nil {
+		return
+	}
+
+	req, err := cloud.ParsePollingControl(payload, b.edgeID)
+	if err != nil {
+		log.Printf("command bridge polling_control rejected: %v", err)
+		return
+	}
+
+	enabled := req.Action == cloud.PollingActionStart
+	if enabled {
+		if err := controller.StartPolling(); err != nil {
+			log.Printf("command bridge failed to start polling: %v", err)
+			return
+		}
+	} else {
+		controller.StopPolling()
+	}
+
+	if err := client.EmitPollingStatus(cloud.EdgePollingStatus{EdgeID: b.edgeID, PollingEnabled: enabled}); err != nil {
+		log.Printf("command bridge failed to emit polling_status: %v", err)
+	}
+}
+
 type commandExecutionOutcome struct {
 	result CommandExecutionResult
 	err    error

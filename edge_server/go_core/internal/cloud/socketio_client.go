@@ -158,6 +158,21 @@ func (c *SocketIOClient) OnConfigStage(handler func(any)) {
 	c.transport.OnConfigStage(handler)
 }
 
+// PollingControlTransport is an optional transport capability for polling_control events.
+type PollingControlTransport interface {
+	OnPollingControl(handler func(any))
+}
+
+func (c *SocketIOClient) OnPollingControl(handler func(any)) {
+	if pc, ok := c.transport.(PollingControlTransport); ok {
+		pc.OnPollingControl(handler)
+	}
+}
+
+func (c *SocketIOClient) EmitPollingStatus(status EdgePollingStatus) error {
+	return c.transport.Emit(string(EdgeEventPollingStatus), status)
+}
+
 func (c *SocketIOClient) EmitCommandResult(payload any) error {
 	return c.transport.Emit("command_result", payload)
 }

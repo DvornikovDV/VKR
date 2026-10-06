@@ -34,6 +34,7 @@ type WebSocketTransport struct {
 	onExecuteCommand func(any)
 	onConfigValidate func(any)
 	onConfigStage    func(any)
+	onPollingControl func(any)
 	onConnect        func() error
 	onConnectError   func(error)
 	onDisconnect     func(string)
@@ -172,6 +173,12 @@ func (t *WebSocketTransport) OnConfigStage(handler func(any)) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	t.onConfigStage = handler
+}
+
+func (t *WebSocketTransport) OnPollingControl(handler func(any)) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.onPollingControl = handler
 }
 
 func (t *WebSocketTransport) OnConnect(handler func() error) {
@@ -315,6 +322,10 @@ func (t *WebSocketTransport) dispatchNamespaceEvent(message string) {
 		if handler := t.getOnConfigStage(); handler != nil {
 			handler(payload)
 		}
+	case "polling_control":
+		if handler := t.getOnPollingControl(); handler != nil {
+			handler(payload)
+		}
 	}
 }
 
@@ -414,6 +425,12 @@ func (t *WebSocketTransport) getOnConfigStage() func(any) {
 	t.mu.RLock()
 	defer t.mu.RUnlock()
 	return t.onConfigStage
+}
+
+func (t *WebSocketTransport) getOnPollingControl() func(any) {
+	t.mu.RLock()
+	defer t.mu.RUnlock()
+	return t.onPollingControl
 }
 
 func (t *WebSocketTransport) getOnConnect() func() error {

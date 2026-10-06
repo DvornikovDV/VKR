@@ -5,6 +5,7 @@ import { DispatchTrendsTab } from '@/features/dispatch/components/DispatchTrends
 import type { DispatchWorkspaceContextSnapshot } from '@/features/dispatch/model/types'
 import { getEdgeServerCatalog } from '@/shared/api/edgeServers'
 import { getTelemetryHistory, type TelemetryHistoryResponse } from '@/shared/api/telemetryHistory'
+import { createMockAssignedEdgeServer } from '../fixtures/factories'
 
 vi.mock('@/shared/api/edgeServers', async (importOriginal) => {
   const actual = await importOriginal<typeof import('@/shared/api/edgeServers')>()
@@ -54,16 +55,10 @@ function createWorkspaceContext(edgeId: string): DispatchWorkspaceContextSnapsho
         layout: {},
         updatedAt: '2026-05-13T09:00:00.000Z',
       },
-      selectedEdge: {
+      selectedEdge: createMockAssignedEdgeServer({
         _id: edgeId,
         name: edgeId === 'edge-1' ? 'Primary Edge' : 'Backup Edge',
-        lifecycleState: 'Active',
-        availability: {
-          online: true,
-          lastSeenAt: '2026-05-13T09:00:00.000Z',
-        },
-        pollingEnabled: true,
-      },
+      }),
       selectedBindingProfile: null,
     },
     dashboardRuntime: {

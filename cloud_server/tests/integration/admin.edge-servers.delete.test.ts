@@ -3,7 +3,7 @@ import request from 'supertest';
 import { app } from '../../src/app';
 import { connectDatabase, disconnectDatabase } from '../../src/database/mongoose';
 import { EdgeServer } from '../../src/models/EdgeServer';
-import { EdgeConfig } from '../../src/models/EdgeConfig';
+
 import { EdgeConfiguration } from '../../src/models/EdgeConfiguration';
 import { DiagramBindings } from '../../src/models/DiagramBindings';
 import { User } from '../../src/models/User';
@@ -19,7 +19,7 @@ describe('Admin edge delete REST contract', () => {
 
     afterAll(async () => {
         await EdgeServer.deleteMany({});
-        await EdgeConfig.deleteMany({});
+
         await EdgeConfiguration.deleteMany({});
         await DiagramBindings.deleteMany({});
         await User.deleteMany({});
@@ -28,7 +28,7 @@ describe('Admin edge delete REST contract', () => {
 
     beforeEach(async () => {
         await EdgeServer.deleteMany({});
-        await EdgeConfig.deleteMany({});
+
         await EdgeConfiguration.deleteMany({});
         await DiagramBindings.deleteMany({});
         await User.deleteMany({});
@@ -68,7 +68,7 @@ describe('Admin edge delete REST contract', () => {
         const edgeId = registerResponse.body.data.edge._id;
 
         // Insert some related records manually
-        await EdgeConfig.create({ nodeId: 'n1', edgeId, config: {} });
+
         await EdgeConfiguration.create({
             edgeId,
             revision: 1,
@@ -76,7 +76,7 @@ describe('Admin edge delete REST contract', () => {
             payload: 'abc',
             requestedBy: adminId,
             idempotencyKey: 'k1',
-            lifecycleState: 'stored',
+            lifecycleState: 'applied',
         });
         await DiagramBindings.create({
             diagramId: adminId, // dummy
@@ -88,7 +88,7 @@ describe('Admin edge delete REST contract', () => {
 
         // Ensure records exist
         expect(await EdgeServer.countDocuments({ _id: edgeId })).toBe(1);
-        expect(await EdgeConfig.countDocuments({ edgeId })).toBe(1);
+
         expect(await EdgeConfiguration.countDocuments({ edgeId })).toBe(1);
         expect(await DiagramBindings.countDocuments({ edgeServerId: edgeId })).toBe(1);
 
@@ -101,7 +101,7 @@ describe('Admin edge delete REST contract', () => {
 
         // Ensure records are deleted
         expect(await EdgeServer.countDocuments({ _id: edgeId })).toBe(0);
-        expect(await EdgeConfig.countDocuments({ edgeId })).toBe(0);
+
         expect(await EdgeConfiguration.countDocuments({ edgeId })).toBe(0);
         expect(await DiagramBindings.countDocuments({ edgeServerId: edgeId })).toBe(0);
 

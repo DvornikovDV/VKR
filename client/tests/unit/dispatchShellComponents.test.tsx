@@ -18,6 +18,10 @@ import type {
   DispatchActionSlotRegistration,
   DispatchWorkspaceContextSnapshot,
 } from '@/features/dispatch/model/types'
+import {
+  createMockAssignedEdgeServer,
+  createMockDashboardBindingProfile,
+} from '../fixtures/factories'
 
 const diagram = {
   _id: 'diagram-1',
@@ -25,21 +29,17 @@ const diagram = {
   layout: { widgets: [] },
 }
 
-const edge = {
+const edge = createMockAssignedEdgeServer({
   _id: 'edge-1',
   name: 'Boiler edge',
-  lifecycleState: 'Active' as const,
   availability: { online: true, lastSeenAt: '2026-05-12T09:00:00.000Z' },
-  pollingEnabled: true,
-}
+})
 
-const bindingProfile = {
+const bindingProfile = createMockDashboardBindingProfile({
   _id: 'binding-1',
   diagramId: diagram._id,
   edgeServerId: edge._id,
-  widgetBindings: [],
-  commandBindings: [],
-}
+})
 
 function createWorkspaceSnapshot(tabId: DispatchTabId): DispatchWorkspaceContextSnapshot {
   return {

@@ -18,6 +18,10 @@ import {
 import { DISPATCH_DASHBOARD_TAB } from '@/features/dispatch/model/routes'
 import type { DashboardBindingProfile } from '@/features/dashboard/model/types'
 import { useAuthStore, type Session } from '@/shared/store/useAuthStore'
+import {
+  createMockAssignedEdgeServer,
+  createMockDashboardBindingProfile,
+} from '../fixtures/factories'
 import { server } from '../mocks/server'
 
 const userSession: Session = {
@@ -35,45 +39,38 @@ const visualLayout = {
 const diagramOne = { _id: 'diagram-1', name: 'Boiler', layout: visualLayout }
 const diagramTwo = { _id: 'diagram-2', name: 'Pump', layout: visualLayout }
 
-const edgeOne = {
+const edgeOne = createMockAssignedEdgeServer({
   _id: 'edge-1',
   name: 'Edge One',
-  lifecycleState: 'Active' as const,
   availability: { online: true, lastSeenAt: '2026-05-12T07:00:00.000Z' },
-  pollingEnabled: true,
-}
+})
 
-const edgeTwo = {
+const edgeTwo = createMockAssignedEdgeServer({
   _id: 'edge-2',
   name: 'Edge Two',
-  lifecycleState: 'Active' as const,
   availability: { online: false, lastSeenAt: '2026-05-12T07:05:00.000Z' },
-  pollingEnabled: true,
-}
+})
 
-const blockedEdge = {
+const blockedEdge = createMockAssignedEdgeServer({
   _id: 'edge-blocked',
   name: 'Blocked Edge',
-  lifecycleState: 'Blocked' as const,
+  lifecycleState: 'Blocked',
   availability: { online: false, lastSeenAt: null },
-  pollingEnabled: true,
-}
+})
 
-const bindingOne: DashboardBindingProfile = {
+const bindingOne = createMockDashboardBindingProfile({
   _id: 'binding-1',
   diagramId: 'diagram-1',
   edgeServerId: 'edge-1',
   widgetBindings: [{ widgetId: 'widget-1', deviceId: 'pump-1', metric: 'temperature' }],
-  commandBindings: [],
-}
+})
 
-const bindingTwo: DashboardBindingProfile = {
+const bindingTwo = createMockDashboardBindingProfile({
   _id: 'binding-2',
   diagramId: 'diagram-2',
   edgeServerId: 'edge-2',
   widgetBindings: [{ widgetId: 'widget-1', deviceId: 'pump-2', metric: 'pressure' }],
-  commandBindings: [],
-}
+})
 
 function createDeferred<T>() {
   let resolve!: (value: T) => void

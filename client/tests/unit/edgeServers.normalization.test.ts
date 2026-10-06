@@ -62,12 +62,14 @@ describe('edgeServers canonical normalization (T052)', () => {
         name: 'Active Edge',
         lifecycleState: 'Active',
         availability: { online: true, lastSeenAt: '2026-04-15T12:00:00.000Z' },
+        pollingEnabled: true,
       },
       {
         _id: 'edge-blocked',
         name: 'Blocked Edge',
         lifecycleState: 'Blocked',
         availability: { online: false, lastSeenAt: '2026-04-15T11:55:00.000Z' },
+        pollingEnabled: true,
       },
     ])
   })

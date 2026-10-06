@@ -100,8 +100,23 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 
 	definitions := source.DefinitionsFromConfig(cfg.Sources)
 
-	if _, err := sources.ApplyDefinitions(definitions); err != nil {
-		return nil, fmt.Errorf("apply source definitions: %w", err)
+	pollingStart := func(pollCtx context.Context) (<-chan struct{}, error) {
+		if _, err := sources.ApplyDefinitions(definitions); err != nil {
+			return nil, fmt.Errorf("apply source definitions: %w", err)
+		}
+		done := make(chan struct{})
+		go func() {
+			defer close(done)
+			select {
+			case <-pollCtx.Done():
+			case <-ctx.Done():
+			}
+			_, _ = sources.ApplyDefinitions(nil)
+		}()
+		return done, nil
+	}
+	if err := runner.BindPolling(pollingStart, true); err != nil {
+		return nil, err
 	}
 	capabilitiesCatalog, err := runtime.BuildCapabilitiesCatalog(cfg.Runtime.EdgeID, definitions)
 	if err != nil {

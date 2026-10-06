@@ -227,6 +227,7 @@ export function createDashboardVisualRestFixtures(): DashboardRestFixtures {
           online: true,
           lastSeenAt: '2026-04-24T08:14:30.000Z',
         },
+        pollingEnabled: true,
       },
     ],
     bindingProfilesByDiagramId: {

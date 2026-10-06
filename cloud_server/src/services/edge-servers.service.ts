@@ -11,7 +11,6 @@ import {
 } from '../models/EdgeServer';
 import { Telemetry } from '../models/Telemetry';
 import { User } from '../models/User';
-import { EdgeConfig } from '../models/EdgeConfig';
 import { EdgeConfiguration } from '../models/EdgeConfiguration';
 import { AppError } from '../api/middlewares/error.middleware';
 import { DiagramBindingsService } from './diagram-bindings.service';
@@ -789,7 +788,6 @@ async function deleteEdgeServer(edgeIdStr: string, adminIdStr: string): Promise<
     }
 
     await EdgeServer.findByIdAndDelete(edgeId).exec();
-    await EdgeConfig.deleteMany({ edgeId }).exec();
     await EdgeConfiguration.deleteMany({ edgeId }).exec();
     await DiagramBindingsService.removeAllForEdgeServer(edgeIdStr);
 }

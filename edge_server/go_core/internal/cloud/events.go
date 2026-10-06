@@ -16,7 +16,54 @@ const (
 	EdgeEventConfigStage          EdgeEventName = "config_stage"
 	EdgeEventConfigStageResult    EdgeEventName = "config_stage_result"
 	EdgeEventConfigApplied        EdgeEventName = "config_applied"
+	EdgeEventPollingControl       EdgeEventName = "polling_control"
+	EdgeEventPollingStatus        EdgeEventName = "polling_status"
 )
+
+type PollingAction string
+
+const (
+	PollingActionStart PollingAction = "start"
+	PollingActionStop  PollingAction = "stop"
+)
+
+// PollingControlRequest is the Cloud -> Edge command: {edgeId, action: "start"|"stop"}.
+type PollingControlRequest struct {
+	EdgeID string
+	Action PollingAction
+}
+
+// EdgePollingStatus is the Edge -> Cloud confirmation sent after a successful state change.
+type EdgePollingStatus struct {
+	EdgeID         string `json:"edgeId"`
+	PollingEnabled bool   `json:"pollingEnabled"`
+}
+
+func ParsePollingControl(payload any, expectedEdgeID string) (PollingControlRequest, error) {
+	raw, ok := payload.(map[string]any)
+	if !ok {
+		return PollingControlRequest{}, fmt.Errorf("polling_control payload must be an object")
+	}
+
+	edgeID, err := parseRequiredString(raw, "edgeId")
+	if err != nil {
+		return PollingControlRequest{}, err
+	}
+	if strings.TrimSpace(expectedEdgeID) != "" && edgeID != expectedEdgeID {
+		return PollingControlRequest{}, fmt.Errorf("polling_control edgeId mismatch: expected %q got %q", expectedEdgeID, edgeID)
+	}
+
+	actionRaw, err := parseRequiredString(raw, "action")
+	if err != nil {
+		return PollingControlRequest{}, err
+	}
+	action := PollingAction(actionRaw)
+	if action != PollingActionStart && action != PollingActionStop {
+		return PollingControlRequest{}, fmt.Errorf("polling_control action %q is not recognized", actionRaw)
+	}
+
+	return PollingControlRequest{EdgeID: edgeID, Action: action}, nil
+}
 
 type CatalogValueType string
 

@@ -33,6 +33,12 @@ type Runner struct {
 	stateStore            runtimeStateSaver
 	asyncErrors           chan error
 	appliedConfigRevision string
+
+	// Polling lifecycle state; guarded by pollingMu (see runtime_polling.go).
+	pollingMu     sync.Mutex
+	pollingStart  PollingStartFunc
+	pollingCancel context.CancelFunc
+	pollingDone   <-chan struct{}
 }
 
 type ConfigurationHandler interface {
@@ -612,6 +618,9 @@ func (r *Runner) Run(ctx context.Context) error {
 				currentClient := client
 				client.OnExecuteCommand(func(payload any) {
 					bridge.HandleExecuteCommand(ctx, payload, currentClient)
+				})
+				client.OnPollingControl(func(payload any) {
+					bridge.HandlePollingControl(payload, r, currentClient)
 				})
 			}
 
