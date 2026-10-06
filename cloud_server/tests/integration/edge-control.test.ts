@@ -13,6 +13,8 @@ import {
     registerEdge,
     bindEdgeToUser,
     stopServerIfStarted,
+    connectDashboardSocket,
+    waitForEdgeStatus,
 } from './edge-socket.helpers';
 import { type Socket as ClientSocket } from 'socket.io-client';
 import { resetActiveEdgeSocketsForTests } from '../../src/socket/events/edge';
@@ -92,6 +94,14 @@ describe('POST /api/edge-servers/:edgeId/polling-control', () => {
 
         const received = await commandPromise;
         expect(received.enabled).toBe(false);
+
+        const dashboardSocket = await connectDashboardSocket(socketBaseUrl, activeSockets, userToken, edgeId);
+        
+        edgeSocket.emit('polling_status', { edgeId, pollingEnabled: false });
+        
+        const edgeStatusPayload = await waitForEdgeStatus(dashboardSocket);
+        expect(edgeStatusPayload.pollingEnabled).toBe(false);
+        expect(edgeStatusPayload.edgeId).toBe(edgeId);
     });
 
     it('Untrusted user cannot control polling', async () => {

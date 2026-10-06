@@ -288,15 +288,15 @@ async function controlPolling(
         const socket = getActiveTrustedEdgeSocket(edgeId);
         if (socket) {
             socket.emit('polling_control', { enabled: body.enabled });
+        } else {
+            const io = getIO();
+            io.to(edgeId).emit('edge_status', {
+                edgeId,
+                online: false,
+                lastSeenAt: edgeServer.availability.lastSeenAt?.toISOString() ?? null,
+                pollingEnabled: body.enabled
+            });
         }
-
-        const io = getIO();
-        io.to(edgeId).emit('edge_status', {
-            edgeId,
-            online: getConnectedEdgeSocketCount(edgeId) > 0,
-            lastSeenAt: edgeServer.availability.lastSeenAt?.toISOString() ?? null,
-            pollingEnabled: body.enabled
-        });
 
         res.status(200).json({ status: 'success', data: { pollingEnabled: body.enabled } });
     } catch (err) {

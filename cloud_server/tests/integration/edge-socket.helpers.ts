@@ -469,6 +469,7 @@ export interface EdgeStatusPayload {
     edgeId: string;
     online: boolean;
     lastSeenAt: string | null;
+    pollingEnabled?: boolean;
 }
 
 export interface AlarmIncidentSeedOverrides {
