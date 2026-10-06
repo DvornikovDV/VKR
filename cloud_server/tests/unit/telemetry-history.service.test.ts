@@ -2,11 +2,13 @@ import { Types } from 'mongoose';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 
 const telemetryAggregateMock = vi.hoisted(() => vi.fn());
+const telemetryCountMock = vi.hoisted(() => vi.fn());
 const edgeFindByIdMock = vi.hoisted(() => vi.fn());
 
 vi.mock('../../src/models/Telemetry', () => ({
     Telemetry: {
         aggregate: telemetryAggregateMock,
+        countDocuments: telemetryCountMock,
     },
 }));
 
@@ -19,7 +21,8 @@ vi.mock('../../src/models/EdgeServer', () => ({
 import {
     aggregateNumericTelemetryHistory,
     assertTrustedTelemetryHistoryAccess,
-    buildNumericTelemetryHistoryPipeline,
+    buildNumericTelemetryHistoryBucketPipeline,
+    buildNumericTelemetryHistoryRawPipeline,
     parseTelemetryHistoryQuery,
 } from '../../src/services/telemetry-history.service';
 import {
@@ -43,6 +46,7 @@ function edgeLookupResult(value: unknown) {
 describe('telemetry history service primitives', () => {
     beforeEach(() => {
         telemetryAggregateMock.mockReset();
+        telemetryCountMock.mockReset();
         edgeFindByIdMock.mockReset();
         vi.useFakeTimers();
         vi.setSystemTime(new Date('2026-05-13T12:00:00.000Z'));
@@ -110,7 +114,7 @@ describe('telemetry history service primitives', () => {
         });
     });
 
-    it('builds and executes numeric rollup aggregation with weighted average and latest timestamp last', async () => {
+    it('builds and executes raw projection when count <= maxPoints', async () => {
         const query = parseTelemetryHistoryQuery({
             edgeId: EDGE_ID.toHexString(),
             deviceId: 'pump-1',
@@ -119,6 +123,44 @@ describe('telemetry history service primitives', () => {
             date_end: '2026-05-13T11:00:00.000Z',
             maxPoints: '5',
         });
+
+        telemetryCountMock.mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(3) });
+
+        const aggregateExec = vi.fn().mockResolvedValue([
+            {
+                timeStart: new Date('2026-05-13T10:00:00.000Z'),
+                timeEnd: new Date('2026-05-13T10:00:00.000Z'),
+                pointTime: new Date('2026-05-13T10:00:00.000Z'),
+                min: 22,
+                max: 22,
+                avg: 22,
+                last: 22,
+                count: 1,
+            },
+        ]);
+
+        telemetryAggregateMock.mockReturnValueOnce({ exec: aggregateExec });
+
+        const pipeline = buildNumericTelemetryHistoryRawPipeline(query);
+        const result = await aggregateNumericTelemetryHistory(query);
+
+        expect(telemetryCountMock).toHaveBeenCalled();
+        expect(telemetryAggregateMock).toHaveBeenCalledWith(pipeline);
+        expect(result.series).toHaveLength(1);
+    });
+
+    it('builds and executes bucket rollup aggregation when count > maxPoints', async () => {
+        const query = parseTelemetryHistoryQuery({
+            edgeId: EDGE_ID.toHexString(),
+            deviceId: 'pump-1',
+            metric: 'temperature',
+            date_start: '2026-05-13T10:00:00.000Z',
+            date_end: '2026-05-13T11:00:00.000Z',
+            maxPoints: '5',
+        });
+
+        telemetryCountMock.mockReturnValueOnce({ exec: vi.fn().mockResolvedValue(10) });
+
         const aggregateExec = vi.fn().mockResolvedValue([
             {
                 timeStart: new Date('2026-05-13T10:00:00.000Z'),
@@ -134,7 +176,7 @@ describe('telemetry history service primitives', () => {
 
         telemetryAggregateMock.mockReturnValueOnce({ exec: aggregateExec });
 
-        const pipeline = buildNumericTelemetryHistoryPipeline(query);
+        const pipeline = buildNumericTelemetryHistoryBucketPipeline(query);
         expect(pipeline[0]).toEqual({
             $match: {
                 'metadata.edgeId': EDGE_ID.toHexString(),

@@ -229,25 +229,63 @@ export async function assertTrustedTelemetryHistoryAccess(
     }
 }
 
-export function buildNumericTelemetryHistoryPipeline(query: TelemetryHistoryQueryDto): PipelineStage[] {
-    return [
-        {
-            $match: {
-                'metadata.edgeId': query.edgeId,
-                'metadata.deviceId': query.deviceId,
-                metric: query.metric,
-                'rollup.kind': TELEMETRY_HISTORY_NUMERIC_ROLLUP_KIND,
-                timestamp: {
-                    $gte: query.dateStart,
-                    $lt: query.dateEnd,
-                },
-            },
+function getNumericTelemetryHistoryMatchStage(query: TelemetryHistoryQueryDto) {
+    return {
+        'metadata.edgeId': query.edgeId,
+        'metadata.deviceId': query.deviceId,
+        metric: query.metric,
+        'rollup.kind': TELEMETRY_HISTORY_NUMERIC_ROLLUP_KIND,
+        timestamp: {
+            $gte: query.dateStart,
+            $lt: query.dateEnd,
         },
+    };
+}
+
+export function buildNumericTelemetryHistoryRawPipeline(query: TelemetryHistoryQueryDto): PipelineStage[] {
+    return [
+        { $match: getNumericTelemetryHistoryMatchStage(query) },
         { $sort: { timestamp: 1 } },
         {
-            $bucketAuto: {
+            $project: {
+                _id: 0,
+                timeStart: '$timestamp',
+                timeEnd: '$timestamp',
+                pointTime: '$timestamp',
+                min: '$rollup.min',
+                max: '$rollup.max',
+                avg: {
+                    $cond: [
+                        { $gt: ['$rollup.count', 0] },
+                        { $divide: ['$rollup.sum', '$rollup.count'] },
+                        0,
+                    ],
+                },
+                last: '$rollup.last',
+                count: '$rollup.count',
+            },
+        },
+    ];
+}
+
+export function buildNumericTelemetryHistoryBucketPipeline(query: TelemetryHistoryQueryDto): PipelineStage[] {
+    const boundaries: Date[] = [];
+    const startMs = query.dateStart.getTime();
+    const endMs = query.dateEnd.getTime();
+    const stepMs = (endMs - startMs) / query.maxPoints;
+
+    for (let i = 0; i <= query.maxPoints; i++) {
+        boundaries.push(new Date(Math.round(startMs + i * stepMs)));
+    }
+
+    return [
+        { $match: getNumericTelemetryHistoryMatchStage(query) },
+        { $sort: { timestamp: 1 } },
+        {
+            $bucket: {
                 groupBy: '$timestamp',
-                buckets: query.maxPoints,
+                boundaries,
+                default: 'out_of_bounds',
                 output: {
                     timeStart: { $min: '$timestamp' },
                     timeEnd: { $max: '$timestamp' },
@@ -259,6 +297,7 @@ export function buildNumericTelemetryHistoryPipeline(query: TelemetryHistoryQuer
                 },
             },
         },
+        { $match: { _id: { $ne: 'out_of_bounds' } } },
         {
             $project: {
                 _id: 0,
@@ -290,9 +329,22 @@ export function buildNumericTelemetryHistoryPipeline(query: TelemetryHistoryQuer
 export async function aggregateNumericTelemetryHistory(
     query: TelemetryHistoryQueryDto,
 ): Promise<TelemetryHistoryResponseDto> {
-    const series = await Telemetry.aggregate<RawTelemetryHistoryPoint>(
-        buildNumericTelemetryHistoryPipeline(query),
-    ).exec();
+    const matchStage = getNumericTelemetryHistoryMatchStage(query);
+    const count = await Telemetry.countDocuments(matchStage).exec();
+
+    let series: RawTelemetryHistoryPoint[] = [];
+
+    if (count > 0) {
+        if (count <= query.maxPoints) {
+            series = await Telemetry.aggregate<RawTelemetryHistoryPoint>(
+                buildNumericTelemetryHistoryRawPipeline(query),
+            ).exec();
+        } else {
+            series = await Telemetry.aggregate<RawTelemetryHistoryPoint>(
+                buildNumericTelemetryHistoryBucketPipeline(query),
+            ).exec();
+        }
+    }
 
     return {
         edgeId: query.edgeId,

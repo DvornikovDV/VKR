@@ -274,5 +274,6 @@ export function formatDispatchTrendsTimestamp(value: string, locale?: string): s
 export function formatDispatchTrendsNumber(value: number): string {
   return new Intl.NumberFormat(undefined, {
     maximumFractionDigits: 3,
+    useGrouping: false,
   }).format(value)
 }
