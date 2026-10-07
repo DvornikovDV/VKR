@@ -44,7 +44,8 @@ sources:
             mapping:
               registerType: holding
               address: 0
-              dataType: int16
+              dataType: float32
+              byteOrder: CDAB
               scale: 0.1`;
 
 export function EdgeConfigModal({
