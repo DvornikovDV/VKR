@@ -356,9 +356,42 @@ function emitDashboardSubscribeRequest(socket: DashboardSocketLike, edgeId: stri
   socket.emit(DASHBOARD_SUBSCRIBE_EVENT, { edgeId })
 }
 
+export type UniqueSessionId = string
+
+export interface ActiveSession {
+  edgeId: string
+  options: StartDashboardRuntimeSessionOptions | StartDashboardTelemetryOnlySessionOptions
+}
+
 export function createCloudRuntimeClient(
   socketFactory: DashboardSocketFactory = createDefaultSocket,
 ): CloudRuntimeClient {
+  const activeSessions = new Map<UniqueSessionId, ActiveSession>()
+  let sharedSocket: DashboardSocketLike | null = null
+  let disconnectTimeoutId: ReturnType<typeof setTimeout> | null = null
+
+  // We will define global handlers in subsequent tasks (T004, T005).
+  // For now, we declare their references so scheduleDisconnect can unregister them if needed,
+  // or we will just call socket.off() generically later.
+  
+  const scheduleDisconnect = () => {
+    if (disconnectTimeoutId) {
+      clearTimeout(disconnectTimeoutId)
+    }
+    
+    disconnectTimeoutId = setTimeout(() => {
+      if (activeSessions.size === 0 && sharedSocket) {
+        // Unregister global handlers (to be fully implemented in T004/T005)
+        // sharedSocket.off('connect', handleConnect) ...
+        sharedSocket.disconnect()
+        sharedSocket = null
+      }
+    }, 150)
+  }
+
+  // To prevent TS6133 unused variable error before T007
+  void scheduleDisconnect
+
   return {
     startSession(options: StartDashboardRuntimeSessionOptions): DashboardRuntimeSession {
       const edgeId = normalizeEdgeId(options.edgeId)
