@@ -2,6 +2,7 @@ package source
 
 import (
 	"fmt"
+	"math"
 	"strings"
 	"testing"
 
@@ -237,5 +238,122 @@ func TestBuildModbusChunks(t *testing.T) {
 	}
 	if chunks[6].deviceID != "dev3" || chunks[6].length != 5 || chunks[6].address != 225 {
 		t.Errorf("unexpected dev3 chunk 6: %+v", chunks[6])
+	}
+}
+
+func TestConvertModbusValue_32Bit(t *testing.T) {
+	tests := []struct {
+		name      string
+		dataType  modbusMetricDataType
+		byteOrder modbusByteOrder
+		bytes     []byte
+		expected  float64
+		wantErr   string
+	}{
+		{name: "float32 ABCD", dataType: modbusDataTypeFloat32, byteOrder: modbusByteOrderABCD, bytes: []byte{0x42, 0xf6, 0xe9, 0x79}, expected: 123.456},
+		{name: "float32 CDAB", dataType: modbusDataTypeFloat32, byteOrder: modbusByteOrderCDAB, bytes: []byte{0xe9, 0x79, 0x42, 0xf6}, expected: 123.456},
+		{name: "float32 BADC", dataType: modbusDataTypeFloat32, byteOrder: modbusByteOrderBADC, bytes: []byte{0xf6, 0x42, 0x79, 0xe9}, expected: 123.456},
+		{name: "float32 DCBA", dataType: modbusDataTypeFloat32, byteOrder: modbusByteOrderDCBA, bytes: []byte{0x79, 0xe9, 0xf6, 0x42}, expected: 123.456},
+
+		{name: "int32 ABCD", dataType: modbusDataTypeInt32, byteOrder: modbusByteOrderABCD, bytes: []byte{0xff, 0xfe, 0x1d, 0xc0}, expected: -123456},
+		{name: "int32 BADC", dataType: modbusDataTypeInt32, byteOrder: modbusByteOrderBADC, bytes: []byte{0xfe, 0xff, 0xc0, 0x1d}, expected: -123456},
+
+		{name: "uint32 ABCD", dataType: modbusDataTypeUint32, byteOrder: modbusByteOrderABCD, bytes: []byte{0x12, 0x34, 0x56, 0x78}, expected: 305419896},
+		{name: "uint32 DCBA", dataType: modbusDataTypeUint32, byteOrder: modbusByteOrderDCBA, bytes: []byte{0x78, 0x56, 0x34, 0x12}, expected: 305419896},
+
+		{name: "float32 NaN", dataType: modbusDataTypeFloat32, byteOrder: modbusByteOrderABCD, bytes: []byte{0x7f, 0xc0, 0x00, 0x00}, wantErr: "invalid float32"},
+		{name: "float32 +Inf", dataType: modbusDataTypeFloat32, byteOrder: modbusByteOrderABCD, bytes: []byte{0x7f, 0x80, 0x00, 0x00}, wantErr: "invalid float32"},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mapping := modbusMetricMapping{
+				dataType:  tc.dataType,
+				byteOrder: tc.byteOrder,
+				scale:     1.0,
+			}
+			
+			val, err := convertModbusValue(tc.bytes, mapping)
+			
+			// Check if we expect an error
+			if tc.wantErr != "" {
+				if err == nil {
+					t.Fatalf("expected error containing %q, got nil", tc.wantErr)
+				}
+				if !strings.Contains(err.Error(), tc.wantErr) {
+					t.Errorf("expected error containing %q, got: %v", tc.wantErr, err)
+				}
+				return
+			}
+			
+			num, ok := numberAsFloat64(val)
+			if !ok {
+				t.Fatalf("expected number, got %T (%v)", val, val)
+			}
+			if math.Abs(num-tc.expected) > 0.001 {
+				t.Errorf("expected %v, got %v", tc.expected, num)
+			}
+		})
+	}
+}
+
+func TestExecuteCommand_32Bit(t *testing.T) {
+	tests := []struct {
+		name      string
+		command   string
+		dataType  modbusMetricDataType
+		val       any
+		byteOrder modbusByteOrder
+		expected  []byte
+	}{
+		{
+			name:      "float32 BADC",
+			command:   "set_number",
+			dataType:  modbusDataTypeFloat32,
+			val:       123.456,
+			byteOrder: modbusByteOrderBADC,
+			expected:  []byte{0xf6, 0x42, 0x79, 0xe9},
+		},
+		{
+			name:      "uint32 ABCD",
+			command:   "set_number",
+			dataType:  modbusDataTypeUint32,
+			val:       305419896,
+			byteOrder: modbusByteOrderABCD,
+			expected:  []byte{0x12, 0x34, 0x56, 0x78},
+		},
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			mapping := modbusCommandMapping{
+				command:            tc.command,
+				reportedMetricType: "number",
+				min:                0,
+				max:                math.MaxFloat64,
+				dataType:           tc.dataType,
+				byteOrder:          tc.byteOrder,
+			}
+			// In T009 we will add dataType and byteOrder to modbusCommandMapping. 
+			// We can inject them here for testing if we assume they'll be added.
+			
+			// We expect modbusCommandWriteValue to return ([]byte, any, error) for 32-bit types.
+			// Currently it returns (uint16, any, error), so this will fail compilation, which is RED.
+			writeValue, _, err := modbusCommandWriteValue(mapping, tc.val)
+			if err != nil {
+				t.Fatalf("unexpected error: %v", err)
+			}
+			
+			bytesVal := writeValue
+			
+			if len(bytesVal) != len(tc.expected) {
+				t.Fatalf("expected len %d, got %d", len(tc.expected), len(bytesVal))
+			}
+			for i := range bytesVal {
+				if bytesVal[i] != tc.expected[i] {
+					t.Errorf("byte %d: expected %x, got %x", i, tc.expected[i], bytesVal[i])
+				}
+			}
+		})
 	}
 }

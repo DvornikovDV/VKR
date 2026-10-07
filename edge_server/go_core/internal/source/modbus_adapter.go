@@ -72,6 +72,7 @@ type modbusRegisterClient interface {
 	ReadRegister(address uint16, registerType modbus.RegType) (uint16, error)
 	ReadBytes(address uint16, quantity uint16, registerType modbus.RegType) ([]byte, error)
 	WriteRegister(address uint16, value uint16) error
+	WriteBytes(address uint16, values []byte) error
 }
 
 type modbusClientFactory func(connection any) (modbusRegisterClient, error)
@@ -222,10 +223,12 @@ type modbusCommandMapping struct {
 	command            string
 	registerType       modbus.RegType
 	address            uint16
-	min                uint16
-	max                uint16
+	min                float64
+	max                float64
 	reportedMetric     string
 	reportedMetricType string
+	dataType           modbusMetricDataType
+	byteOrder          modbusByteOrder
 }
 
 type modbusAppliedDefinition struct {
@@ -645,7 +648,17 @@ func (a *modbusAdapter) pollOnceResult() (modbusPollResult, error) {
 			}
 
 			metricBytes := bytes[offset : offset+length]
-			converted := convertModbusValue(metricBytes, mapping)
+			converted, err := convertModbusValue(metricBytes, mapping)
+			if err != nil {
+				sink.PublishFault(Fault{
+					SourceID: sourceID,
+					Severity: SeverityWarning,
+					Code:     "modbus_conversion_failed",
+					Message:  fmt.Sprintf("modbus metric conversion failed for device %q metric %q: %v", mapping.deviceID, mapping.metric, err),
+					TS:       ts,
+				})
+				continue
+			}
 			acquired := modbusPendingReading{
 				reading: RawReading{
 					SourceID: sourceID,
@@ -747,39 +760,91 @@ func (a *modbusAdapter) ExecuteCommand(ctx context.Context, request CommandReque
 	return a.waitForCommandConfirmation(ctx, result, observationKey, observationMarker, expectedObservation), nil
 }
 
-func modbusCommandWriteValue(commandMapping modbusCommandMapping, raw any) (uint16, any, error) {
+func modbusCommandWriteValue(commandMapping modbusCommandMapping, raw any) ([]byte, any, error) {
 	switch commandMapping.command {
 	case "set_bool":
 		value, ok := raw.(bool)
 		if !ok {
-			return 0, nil, fmt.Errorf("set_bool value must be boolean")
+			return nil, nil, fmt.Errorf("set_bool value must be boolean")
 		}
 		if value {
-			return 1, true, nil
+			return []byte{0x00, 0x01}, true, nil
 		}
-		return 0, false, nil
+		return []byte{0x00, 0x00}, false, nil
 	case "set_number":
 		value, ok := numberAsFloat64(raw)
 		if !ok {
-			return 0, nil, fmt.Errorf("set_number value must be numeric")
+			return nil, nil, fmt.Errorf("set_number value must be numeric")
 		}
 		if math.IsNaN(value) || math.IsInf(value, 0) {
-			return 0, nil, fmt.Errorf("set_number value must be finite")
+			return nil, nil, fmt.Errorf("set_number value must be finite")
 		}
-		if math.Trunc(value) != value {
-			return 0, nil, fmt.Errorf("set_number value must be an integer")
-		}
-		if value > math.MaxUint16 {
-			return 0, nil, fmt.Errorf("set_number value must be between 0 and %d", math.MaxUint16)
-		}
-		if value < float64(commandMapping.min) || value > float64(commandMapping.max) {
-			return 0, nil, fmt.Errorf("set_number value must be between %d and %d", commandMapping.min, commandMapping.max)
+		if value < commandMapping.min || value > commandMapping.max {
+			return nil, nil, fmt.Errorf("set_number value must be between %v and %v", commandMapping.min, commandMapping.max)
 		}
 
-		registerValue := uint16(value)
-		return registerValue, float64(registerValue), nil
+		switch commandMapping.dataType {
+		case modbusDataTypeFloat32:
+			f := float32(value)
+			rawBits := math.Float32bits(f)
+			b := make([]byte, 4)
+			switch commandMapping.byteOrder {
+			case modbusByteOrderABCD:
+				b[0], b[1], b[2], b[3] = byte(rawBits>>24), byte(rawBits>>16), byte(rawBits>>8), byte(rawBits)
+			case modbusByteOrderCDAB:
+				b[0], b[1], b[2], b[3] = byte(rawBits>>8), byte(rawBits), byte(rawBits>>24), byte(rawBits>>16)
+			case modbusByteOrderBADC:
+				b[0], b[1], b[2], b[3] = byte(rawBits>>16), byte(rawBits>>24), byte(rawBits), byte(rawBits>>8)
+			case modbusByteOrderDCBA:
+				b[0], b[1], b[2], b[3] = byte(rawBits), byte(rawBits>>8), byte(rawBits>>16), byte(rawBits>>24)
+			default:
+				b[0], b[1], b[2], b[3] = byte(rawBits>>16), byte(rawBits>>24), byte(rawBits), byte(rawBits>>8) // default BADC
+			}
+			return b, float64(f), nil
+		case modbusDataTypeUint32, modbusDataTypeInt32:
+			if math.Trunc(value) != value {
+				return nil, nil, fmt.Errorf("set_number value must be an integer for %s", commandMapping.dataType)
+			}
+			var rawBits uint32
+			if commandMapping.dataType == modbusDataTypeInt32 {
+				rawBits = uint32(int32(value))
+			} else {
+				if value < 0 {
+					return nil, nil, fmt.Errorf("set_number value must be positive for uint32")
+				}
+				rawBits = uint32(value)
+			}
+			b := make([]byte, 4)
+			switch commandMapping.byteOrder {
+			case modbusByteOrderABCD:
+				b[0], b[1], b[2], b[3] = byte(rawBits>>24), byte(rawBits>>16), byte(rawBits>>8), byte(rawBits)
+			case modbusByteOrderCDAB:
+				b[0], b[1], b[2], b[3] = byte(rawBits>>8), byte(rawBits), byte(rawBits>>24), byte(rawBits>>16)
+			case modbusByteOrderBADC:
+				b[0], b[1], b[2], b[3] = byte(rawBits>>16), byte(rawBits>>24), byte(rawBits), byte(rawBits>>8)
+			case modbusByteOrderDCBA:
+				b[0], b[1], b[2], b[3] = byte(rawBits), byte(rawBits>>8), byte(rawBits>>16), byte(rawBits>>24)
+			default:
+				b[0], b[1], b[2], b[3] = byte(rawBits>>16), byte(rawBits>>24), byte(rawBits), byte(rawBits>>8)
+			}
+			return b, value, nil
+		default: // 16-bit
+			if math.Trunc(value) != value {
+				return nil, nil, fmt.Errorf("set_number value must be an integer for 16-bit types")
+			}
+			var registerValue uint16
+			if commandMapping.dataType == modbusDataTypeInt16 {
+				registerValue = uint16(int16(value))
+			} else {
+				if value < 0 {
+					return nil, nil, fmt.Errorf("set_number value must be positive for uint16")
+				}
+				registerValue = uint16(value)
+			}
+			return []byte{byte(registerValue >> 8), byte(registerValue)}, float64(registerValue), nil
+		}
 	default:
-		return 0, nil, fmt.Errorf("unsupported command %q", commandMapping.command)
+		return nil, nil, fmt.Errorf("unsupported command %q", commandMapping.command)
 	}
 }
 
@@ -805,7 +870,7 @@ func (a *modbusAdapter) readModbusChunk(client modbusRegisterClient, chunk modbu
 	return bytes, a.nextModbusTransactionSequenceLocked(), err
 }
 
-func (a *modbusAdapter) writeModbusCommandRegister(client modbusRegisterClient, address uint16, value uint16) (uint64, error) {
+func (a *modbusAdapter) writeModbusCommandRegister(client modbusRegisterClient, address uint16, value []byte) (uint64, error) {
 	a.transactionMu.Lock()
 	defer a.transactionMu.Unlock()
 
@@ -815,7 +880,12 @@ func (a *modbusAdapter) writeModbusCommandRegister(client modbusRegisterClient, 
 	if err != nil {
 		return a.nextModbusTransactionSequenceLocked(), err
 	}
-	err = client.WriteRegister(address, value)
+	if len(value) == 2 {
+		valUint16 := uint16(value[0])<<8 | uint16(value[1])
+		err = client.WriteRegister(address, valUint16)
+	} else {
+		err = client.WriteBytes(address, value)
+	}
 	return a.nextModbusTransactionSequenceLocked(), err
 }
 
@@ -1229,6 +1299,10 @@ func (c *simonvetterModbusClient) WriteRegister(address uint16, value uint16) er
 	return c.client.WriteRegister(address, value)
 }
 
+func (c *simonvetterModbusClient) WriteBytes(address uint16, values []byte) error {
+	return c.client.WriteBytes(address, values)
+}
+
 func parseModbusMappings(devices []DeviceDefinition) ([]modbusMetricMapping, []modbusCommandMapping, error) {
 	if len(devices) == 0 {
 		return nil, nil, fmt.Errorf("modbus serial devices must not be empty")
@@ -1336,7 +1410,7 @@ func parseModbusMappings(devices []DeviceDefinition) ([]modbusMetricMapping, []m
 		}
 
 		for j, command := range device.Commands {
-			parsed, err := parseModbusCommandMapping(i, j, deviceID, command, metricTypes)
+			parsed, err := parseModbusCommandMapping(i, j, deviceID, command, mappings)
 			if err != nil {
 				return nil, nil, err
 			}
@@ -1347,7 +1421,7 @@ func parseModbusMappings(devices []DeviceDefinition) ([]modbusMetricMapping, []m
 	return mappings, commandMappings, nil
 }
 
-func parseModbusCommandMapping(deviceIndex int, commandIndex int, deviceID string, command CommandDefinition, metricTypes map[string]string) (modbusCommandMapping, error) {
+func parseModbusCommandMapping(deviceIndex int, commandIndex int, deviceID string, command CommandDefinition, mappings []modbusMetricMapping) (modbusCommandMapping, error) {
 	field := fmt.Sprintf("devices[%d].commands[%d]", deviceIndex, commandIndex)
 	commandType := strings.TrimSpace(command.Command)
 	if commandType == "" {
@@ -1373,13 +1447,22 @@ func parseModbusCommandMapping(deviceIndex int, commandIndex int, deviceID strin
 	if reportedMetric == "" {
 		return modbusCommandMapping{}, fmt.Errorf("%s.reportedMetric is required", field)
 	}
-	valueType, exists := metricTypes[reportedMetric]
-	if !exists {
+	var metricMapping modbusMetricMapping
+	var found bool
+	for _, m := range mappings {
+		if m.deviceID == deviceID && m.metric == reportedMetric {
+			metricMapping = m
+			found = true
+			break
+		}
+	}
+	if !found {
 		return modbusCommandMapping{}, fmt.Errorf("%s.reportedMetric must reference a device metric", field)
 	}
+	valueType := metricMapping.valueType
 
-	min := uint16(0)
-	max := uint16(0)
+	min := float64(0)
+	max := float64(0)
 	switch commandType {
 	case "set_bool":
 		if command.Min != nil {
@@ -1410,10 +1493,12 @@ func parseModbusCommandMapping(deviceIndex int, commandIndex int, deviceID strin
 		max:                max,
 		reportedMetric:     reportedMetric,
 		reportedMetricType: valueType,
+		dataType:           metricMapping.dataType,
+		byteOrder:          metricMapping.byteOrder,
 	}, nil
 }
 
-func parseModbusSetNumberCommandRange(field string, rawMin any, rawMax any) (uint16, uint16, error) {
+func parseModbusSetNumberCommandRange(field string, rawMin any, rawMax any) (float64, float64, error) {
 	if rawMin == nil {
 		return 0, 0, fmt.Errorf("%s.min is required", field)
 	}
@@ -1421,19 +1506,19 @@ func parseModbusSetNumberCommandRange(field string, rawMin any, rawMax any) (uin
 		return 0, 0, fmt.Errorf("%s.max is required", field)
 	}
 
-	min, err := requiredUintRange(map[string]any{"min": rawMin}, "min", "min", 0, math.MaxUint16)
-	if err != nil {
-		return 0, 0, fmt.Errorf("%s.%w", field, err)
+	min, ok := numberAsFloat64(rawMin)
+	if !ok {
+		return 0, 0, fmt.Errorf("%s.min must be a number", field)
 	}
-	max, err := requiredUintRange(map[string]any{"max": rawMax}, "max", "max", 0, math.MaxUint16)
-	if err != nil {
-		return 0, 0, fmt.Errorf("%s.%w", field, err)
+	max, ok := numberAsFloat64(rawMax)
+	if !ok {
+		return 0, 0, fmt.Errorf("%s.max must be a number", field)
 	}
 	if min > max {
 		return 0, 0, fmt.Errorf("%s.min must be less than or equal to max", field)
 	}
 
-	return uint16(min), uint16(max), nil
+	return min, max, nil
 }
 
 func parseRegisterType(raw any) (modbus.RegType, error) {
@@ -1476,24 +1561,57 @@ func parseDataType(raw any) (modbusMetricDataType, error) {
 	}
 }
 
-func convertModbusValue(b []byte, mapping modbusMetricMapping) any {
+func convertModbusValue(b []byte, mapping modbusMetricMapping) (any, error) {
 	if len(b) < 2 {
-		return float64(0)
+		return float64(0), nil
 	}
-	value := uint16(b[0])<<8 | uint16(b[1])
 
 	if mapping.valueType == "boolean" {
-		return value != 0
+		value := uint16(b[0])<<8 | uint16(b[1])
+		return value != 0, nil
 	}
 
 	var numericValue float64
-	if mapping.dataType == modbusDataTypeInt16 {
-		numericValue = float64(int16(value))
-	} else {
-		numericValue = float64(value)
+	switch mapping.dataType {
+	case modbusDataTypeUint32, modbusDataTypeInt32, modbusDataTypeFloat32:
+		if len(b) < 4 {
+			return float64(0), fmt.Errorf("insufficient bytes for 32-bit type")
+		}
+		var raw uint32
+		switch mapping.byteOrder {
+		case modbusByteOrderABCD:
+			raw = uint32(b[0])<<24 | uint32(b[1])<<16 | uint32(b[2])<<8 | uint32(b[3])
+		case modbusByteOrderCDAB:
+			raw = uint32(b[2])<<24 | uint32(b[3])<<16 | uint32(b[0])<<8 | uint32(b[1])
+		case modbusByteOrderBADC:
+			raw = uint32(b[1])<<24 | uint32(b[0])<<16 | uint32(b[3])<<8 | uint32(b[2])
+		case modbusByteOrderDCBA:
+			raw = uint32(b[3])<<24 | uint32(b[2])<<16 | uint32(b[1])<<8 | uint32(b[0])
+		default:
+			raw = uint32(b[1])<<24 | uint32(b[0])<<16 | uint32(b[3])<<8 | uint32(b[2]) // Default BADC
+		}
+
+		if mapping.dataType == modbusDataTypeFloat32 {
+			f := math.Float32frombits(raw)
+			if math.IsNaN(float64(f)) || math.IsInf(float64(f), 0) {
+				return nil, fmt.Errorf("invalid float32 value: %v", f)
+			}
+			numericValue = float64(f)
+		} else if mapping.dataType == modbusDataTypeInt32 {
+			numericValue = float64(int32(raw))
+		} else {
+			numericValue = float64(raw)
+		}
+	default:
+		value := uint16(b[0])<<8 | uint16(b[1])
+		if mapping.dataType == modbusDataTypeInt16 {
+			numericValue = float64(int16(value))
+		} else {
+			numericValue = float64(value)
+		}
 	}
 
-	return numericValue * mapping.scale
+	return numericValue * mapping.scale, nil
 }
 
 func optionalScale(raw any) (float64, error) {

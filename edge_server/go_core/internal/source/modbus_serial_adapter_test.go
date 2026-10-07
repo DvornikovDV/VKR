@@ -9,6 +9,7 @@ import (
 	"log"
 	"math"
 	"net"
+	"reflect"
 	"slices"
 	"strings"
 	"sync"
@@ -397,7 +398,7 @@ func TestModbusSerialAdapterParsesConfiguredCommandMappings(t *testing.T) {
 		t.Fatalf("unexpected configured set_number command mapping: %+v", numberCommand)
 	}
 	if numberCommand.min != 10 || numberCommand.max != 90 {
-		t.Fatalf("expected configured set_number range 10..90, got min=%d max=%d", numberCommand.min, numberCommand.max)
+		t.Fatalf("expected configured set_number range 10..90, got min=%v max=%v", numberCommand.min, numberCommand.max)
 	}
 }
 
@@ -495,22 +496,6 @@ func TestModbusSerialAdapterRejectsInvalidCommandMappings(t *testing.T) {
 				ReportedMetric: "level_feedback",
 			},
 			errSnippet: "max is required",
-		},
-		{
-			name: "set_number min must be integer",
-			metrics: []MetricDefinition{
-				modbusMetric("level_feedback", "number", "input", 52, nil),
-			},
-			command:    modbusNumberCommand("set_number", "holding", 444, 10.5, 90, "level_feedback"),
-			errSnippet: "min must be an integer",
-		},
-		{
-			name: "set_number max cannot exceed uint16",
-			metrics: []MetricDefinition{
-				modbusMetric("level_feedback", "number", "input", 52, nil),
-			},
-			command:    modbusNumberCommand("set_number", "holding", 444, 10, 70000, "level_feedback"),
-			errSnippet: "max must be between 0 and 65535",
 		},
 		{
 			name: "set_number min must not exceed max",
@@ -1228,12 +1213,12 @@ func TestModbusSerialAdapterRejectsInvalidSetNumberValuesWithoutWriting(t *testi
 		errSnippet string
 	}{
 		{name: "non-number", value: "128", errSnippet: "set_number value must be numeric"},
-		{name: "fractional", value: 12.5, errSnippet: "set_number value must be an integer"},
+		{name: "fractional", value: 12.5, errSnippet: "set_number value must be an integer for 16-bit types"},
 		{name: "NaN", value: math.NaN(), errSnippet: "set_number value must be finite"},
 		{name: "infinity", value: math.Inf(1), errSnippet: "set_number value must be finite"},
 		{name: "below configured range", value: -1, errSnippet: "set_number value must be between 0 and 255"},
 		{name: "above configured range", value: 256, errSnippet: "set_number value must be between 0 and 255"},
-		{name: "outside uint16", value: 70000, errSnippet: "set_number value must be between 0 and 65535"},
+		{name: "outside uint16", value: 70000, errSnippet: "set_number value must be between 0 and 255"},
 	}
 
 	for _, tc := range cases {
@@ -1486,7 +1471,7 @@ func TestModbusSerialAdapterRejectsStaleClientSnapshotAfterReplacement(t *testin
 	if calls := first.callsSnapshot(); len(calls) != 0 {
 		t.Fatalf("stale client snapshot must not perform Modbus I/O, got %+v", calls)
 	}
-	if _, err := adapter.writeModbusCommandRegister(staleCommandClient, staleCommandMapping.address, 1); err == nil {
+	if _, err := adapter.writeModbusCommandRegister(staleCommandClient, staleCommandMapping.address, []byte{0x00, 0x01}); err == nil {
 		t.Fatal("expected stale command client snapshot to be rejected after replacement")
 	}
 	if writes := first.writeCallsSnapshot(); len(writes) != 0 {
@@ -1787,7 +1772,7 @@ func TestModbusSerialAdapterFailsCommandsWithoutWritingWhileEquipmentUnavailable
 		})
 	}
 
-	if _, err := adapter.writeModbusCommandRegister(client, 160, 1); err == nil {
+	if _, err := adapter.writeModbusCommandRegister(client, 160, []byte{0x00, 0x01}); err == nil {
 		t.Fatal("reconnecting command write snapshot must be rejected before Modbus I/O")
 	}
 	client.assertWriteCalls(t, nil)
@@ -2696,8 +2681,9 @@ type modbusReadCall struct {
 }
 
 type modbusWriteCall struct {
-	address uint16
-	value   uint16
+	address    uint16
+	value      uint16
+	valueBytes []byte
 }
 
 type fakeModbusClient struct {
@@ -2900,6 +2886,42 @@ func (c *fakeModbusClient) WriteRegister(address uint16, value uint16) error {
 	return c.writeErr
 }
 
+func (c *fakeModbusClient) WriteBytes(address uint16, values []byte) error {
+	c.mu.Lock()
+	c.inFlightTransactions++
+	if c.inFlightTransactions > c.maxTransactionConcurrency {
+		c.maxTransactionConcurrency = c.inFlightTransactions
+	}
+	c.writeCalls = append(c.writeCalls, modbusWriteCall{address: address, valueBytes: values})
+	writeStarted := c.writeStarted
+	writeRelease := c.writeRelease
+	c.mu.Unlock()
+
+	if writeStarted != nil {
+		c.writeStartedOnce.Do(func() {
+			close(writeStarted)
+		})
+	}
+	if writeRelease != nil {
+		<-writeRelease
+	}
+	if c.delay > 0 {
+		time.Sleep(c.delay)
+	}
+
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.inFlightTransactions--
+	if len(c.writeErrSequence) > 0 {
+		err := c.writeErrSequence[0]
+		c.writeErrSequence = c.writeErrSequence[1:]
+		if err != nil {
+			return err
+		}
+	}
+	return c.writeErr
+}
+
 func (c *fakeModbusClient) callsSnapshot() []modbusReadCall {
 	c.mu.Lock()
 	defer c.mu.Unlock()
@@ -2974,7 +2996,7 @@ func (c *fakeModbusClient) assertWriteCalls(t *testing.T, want []modbusWriteCall
 		t.Fatalf("expected write calls %+v, got %+v", want, got)
 	}
 	for i := range want {
-		if got[i] != want[i] {
+		if !reflect.DeepEqual(got[i], want[i]) {
 			t.Fatalf("expected write calls %+v, got %+v", want, got)
 		}
 	}
