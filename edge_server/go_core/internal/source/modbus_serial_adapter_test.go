@@ -338,15 +338,15 @@ func TestModbusSerialAdapterRejectsInvalidDataType(t *testing.T) {
 	}, fixedNow)
 
 	metric := modbusMetric("temperature", "number", "input", 10, 0.1)
-	metric.Mapping["dataType"] = "int32" // invalid
+	metric.Mapping["dataType"] = "int64" // invalid
 	definition := validModbusDefinition([]MetricDefinition{metric})
 
 	err := adapter.ApplyDefinition(definition, &captureModbusSink{})
 	if err == nil {
 		t.Fatal("expected invalid dataType to be rejected")
 	}
-	if !strings.Contains(err.Error(), "mapping.dataType must be uint16 or int16") {
-		t.Fatalf("expected error containing 'mapping.dataType must be uint16 or int16', got %v", err)
+	if !strings.Contains(err.Error(), "must be uint16, int16, uint32, int32, or float32") {
+		t.Fatalf("expected error containing 'must be uint16, int16, uint32, int32, or float32', got %v", err)
 	}
 	if factoryCalled {
 		t.Fatal("client factory must not run for invalid mapping")

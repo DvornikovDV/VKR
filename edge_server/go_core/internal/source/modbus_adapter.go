@@ -82,11 +82,23 @@ type modbusReconnectPolicy struct {
 
 type ModbusRegisterClient = modbusRegisterClient
 
+type modbusByteOrder string
+
+const (
+	modbusByteOrderABCD modbusByteOrder = "ABCD"
+	modbusByteOrderCDAB modbusByteOrder = "CDAB"
+	modbusByteOrderBADC modbusByteOrder = "BADC"
+	modbusByteOrderDCBA modbusByteOrder = "DCBA"
+)
+
 type modbusMetricDataType string
 
 const (
-	modbusDataTypeUint16 modbusMetricDataType = "uint16"
-	modbusDataTypeInt16  modbusMetricDataType = "int16"
+	modbusDataTypeUint16  modbusMetricDataType = "uint16"
+	modbusDataTypeInt16   modbusMetricDataType = "int16"
+	modbusDataTypeUint32  modbusMetricDataType = "uint32"
+	modbusDataTypeInt32   modbusMetricDataType = "int32"
+	modbusDataTypeFloat32 modbusMetricDataType = "float32"
 )
 
 type modbusMetricMapping struct {
@@ -97,6 +109,14 @@ type modbusMetricMapping struct {
 	address      uint16
 	dataType     modbusMetricDataType
 	scale        float64
+	byteOrder    modbusByteOrder
+	maxGap       uint16
+}
+
+type addressSpan struct {
+	metric string
+	start  uint16
+	length uint16
 }
 
 type modbusCommandMapping struct {
@@ -1091,6 +1111,16 @@ func parseModbusMappings(devices []DeviceDefinition) ([]modbusMetricMapping, []m
 			return nil, nil, fmt.Errorf("devices[%d].metrics must not be empty", i)
 		}
 
+		maxGap := uint16(0)
+		if device.Address != nil {
+			parsedMaxGap, err := optionalUintRange(device.Address, "maxGap", "address.maxGap", 0, 125)
+			if err != nil {
+				return nil, nil, fmt.Errorf("devices[%d].%w", i, err)
+			}
+			maxGap = uint16(parsedMaxGap)
+		}
+
+		usedAddresses := make(map[modbus.RegType][]addressSpan)
 		metricTypes := make(map[string]string, len(device.Metrics))
 		for j, metric := range device.Metrics {
 			metricID := strings.TrimSpace(metric.Metric)
@@ -1122,6 +1152,42 @@ func parseModbusMappings(devices []DeviceDefinition) ([]modbusMetricMapping, []m
 				return nil, nil, fmt.Errorf("devices[%d].metrics[%d].mapping.scale must be a number", i, j)
 			}
 
+			byteOrder := modbusByteOrderBADC
+			if rawByteOrder, ok := metric.Mapping["byteOrder"]; ok {
+				byteOrderStr, ok := rawByteOrder.(string)
+				if !ok {
+					return nil, nil, fmt.Errorf("devices[%d].metrics[%d].mapping.byteOrder must be a string", i, j)
+				}
+				switch strings.ToUpper(strings.TrimSpace(byteOrderStr)) {
+				case "ABCD":
+					byteOrder = modbusByteOrderABCD
+				case "CDAB":
+					byteOrder = modbusByteOrderCDAB
+				case "BADC":
+					byteOrder = modbusByteOrderBADC
+				case "DCBA":
+					byteOrder = modbusByteOrderDCBA
+				default:
+					return nil, nil, fmt.Errorf("devices[%d].metrics[%d].mapping.byteOrder must be ABCD, CDAB, BADC, or DCBA", i, j)
+				}
+			}
+
+			length := uint16(1)
+			if dataType == modbusDataTypeUint32 || dataType == modbusDataTypeInt32 || dataType == modbusDataTypeFloat32 {
+				length = 2
+			}
+
+			start := uint16(address)
+			end := start + length - 1
+
+			for _, span := range usedAddresses[registerType] {
+				spanEnd := span.start + span.length - 1
+				if start <= spanEnd && end >= span.start {
+					return nil, nil, fmt.Errorf("devices[%d].metrics[%d] address %d overlaps with metric %q", i, j, address, span.metric)
+				}
+			}
+			usedAddresses[registerType] = append(usedAddresses[registerType], addressSpan{metric: metricID, start: start, length: length})
+
 			mappings = append(mappings, modbusMetricMapping{
 				deviceID:     deviceID,
 				metric:       metricID,
@@ -1130,6 +1196,8 @@ func parseModbusMappings(devices []DeviceDefinition) ([]modbusMetricMapping, []m
 				address:      uint16(address),
 				dataType:     dataType,
 				scale:        scale,
+				byteOrder:    byteOrder,
+				maxGap:       maxGap,
 			})
 		}
 
@@ -1256,15 +1324,21 @@ func parseDataType(raw any) (modbusMetricDataType, error) {
 	}
 	value, ok := raw.(string)
 	if !ok {
-		return "", fmt.Errorf("must be uint16 or int16")
+		return "", fmt.Errorf("must be uint16, int16, uint32, int32, or float32")
 	}
 	switch strings.ToLower(strings.TrimSpace(value)) {
 	case "uint16":
 		return modbusDataTypeUint16, nil
 	case "int16":
 		return modbusDataTypeInt16, nil
+	case "uint32":
+		return modbusDataTypeUint32, nil
+	case "int32":
+		return modbusDataTypeInt32, nil
+	case "float32":
+		return modbusDataTypeFloat32, nil
 	default:
-		return "", fmt.Errorf("must be uint16 or int16")
+		return "", fmt.Errorf("must be uint16, int16, uint32, int32, or float32")
 	}
 }
 
