@@ -287,7 +287,10 @@ async function controlPolling(
         const { getActiveTrustedEdgeSocket } = await import('../socket/events/edge');
         const socket = getActiveTrustedEdgeSocket(edgeId);
         if (socket) {
-            socket.emit('polling_control', { enabled: body.enabled });
+            socket.emit('polling_control', {
+                edgeId,
+                action: body.enabled ? 'start' : 'stop'
+            });
         } else {
             const io = getIO();
             io.to(edgeId).emit('edge_status', {

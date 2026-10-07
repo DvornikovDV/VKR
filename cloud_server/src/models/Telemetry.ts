@@ -28,8 +28,8 @@ export interface ITelemetryDoc {
     metadata: {
         edgeId: string;
         deviceId: string;
+        metric: string;
     };
-    metric: string;
     /**
      * Event-time rollup payload for this edge/device/metric bucket.
      * Numeric series keep min/max/sum/count/avg/last.
@@ -45,8 +45,8 @@ const TelemetrySchema = new Schema<ITelemetryDoc>({
     metadata: {
         edgeId: { type: String, required: true },
         deviceId: { type: String, required: true },
+        metric: { type: String, required: true },
     },
-    metric: { type: String, required: true },
     rollup: { type: Schema.Types.Mixed, required: true },
 });
 

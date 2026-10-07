@@ -181,7 +181,7 @@ describe('telemetry history service primitives', () => {
             $match: {
                 'metadata.edgeId': EDGE_ID.toHexString(),
                 'metadata.deviceId': 'pump-1',
-                metric: 'temperature',
+                'metadata.metric': 'temperature',
                 'rollup.kind': 'numeric',
                 timestamp: {
                     $gte: new Date('2026-05-13T10:00:00.000Z'),

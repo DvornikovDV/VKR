@@ -137,12 +137,10 @@ describe('TelemetryAggregatorService event-time history rollups', () => {
         expect(docs).toEqual(
             expect.arrayContaining([
                 expect.objectContaining({
-                    metadata: expect.objectContaining({ deviceId: 'pump-1' }),
-                    metric: 'temperature:inlet',
+                    metadata: expect.objectContaining({ deviceId: 'pump-1', metric: 'temperature:inlet' }),
                 }),
                 expect.objectContaining({
-                    metadata: expect.objectContaining({ deviceId: 'pump-1' }),
-                    metric: 'temperature/inlet',
+                    metadata: expect.objectContaining({ deviceId: 'pump-1', metric: 'temperature/inlet' }),
                 }),
             ]),
         );
@@ -163,8 +161,7 @@ describe('TelemetryAggregatorService event-time history rollups', () => {
         expect(docs).toHaveLength(1);
         expect(docs[0]).toEqual(
             expect.objectContaining({
-                metadata: expect.objectContaining({ deviceId: 'pump-1' }),
-                metric: 'temp.C/%',
+                metadata: expect.objectContaining({ deviceId: 'pump-1', metric: 'temp.C/%' }),
             }),
         );
     });
@@ -199,8 +196,8 @@ describe('TelemetryAggregatorService event-time history rollups', () => {
                 metadata: {
                     edgeId: 'edge-public-identity',
                     deviceId: 'pump-1',
+                    metric: 'pressure',
                 },
-                metric: 'pressure',
             }),
         );
         expect(JSON.stringify(docs[0])).not.toContain('sourceId');

@@ -230,8 +230,8 @@ function toTelemetryDoc(entry: BucketEntry): ITelemetryDoc {
         metadata: {
             edgeId: entry.edgeId,
             deviceId: entry.deviceId,
+            metric: entry.metric,
         },
-        metric: entry.metric,
         rollup,
     };
 }

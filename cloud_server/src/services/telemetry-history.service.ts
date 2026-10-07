@@ -233,7 +233,7 @@ function getNumericTelemetryHistoryMatchStage(query: TelemetryHistoryQueryDto) {
     return {
         'metadata.edgeId': query.edgeId,
         'metadata.deviceId': query.deviceId,
-        metric: query.metric,
+        'metadata.metric': query.metric,
         'rollup.kind': TELEMETRY_HISTORY_NUMERIC_ROLLUP_KIND,
         timestamp: {
             $gte: query.dateStart,
