@@ -42,7 +42,7 @@ vi.mock('@/features/dashboard/services/cloudRuntimeClient', async () => {
     dashboardRuntimeClientHarness,
     dashboardRuntimeSocketHarness,
   } = await import('./helpers/mockDashboardRuntimeSocket')
-  const telemetryOnlyRuntimeClient = actual.createCloudRuntimeClient(
+  let telemetryOnlyRuntimeClient = actual.createCloudRuntimeClient(
     dashboardRuntimeSocketHarness.socketFactory,
   )
 
@@ -50,12 +50,23 @@ vi.mock('@/features/dashboard/services/cloudRuntimeClient', async () => {
     ...actual,
     cloudRuntimeClient: {
       startSession: dashboardRuntimeClientHarness.startSession,
-      startTelemetryOnlySession: telemetryOnlyRuntimeClient.startTelemetryOnlySession,
+      startTelemetryOnlySession: (...args: Parameters<typeof telemetryOnlyRuntimeClient.startTelemetryOnlySession>) => 
+        telemetryOnlyRuntimeClient.startTelemetryOnlySession(...args),
+      _resetForTesting: () => {
+        telemetryOnlyRuntimeClient._resetForTesting?.()
+        telemetryOnlyRuntimeClient = actual.createCloudRuntimeClient(
+          dashboardRuntimeSocketHarness.socketFactory,
+        )
+      }
     },
   }
 })
 
-beforeEach(() => {
+beforeEach(async () => {
+  const { cloudRuntimeClient } = await import('@/features/dashboard/services/cloudRuntimeClient')
+  if ('_resetForTesting' in cloudRuntimeClient) {
+    ;(cloudRuntimeClient as any)._resetForTesting()
+  }
   dispatchWorkspaceRuntimeHarness.reset()
   dispatchWorkspaceRuntimeSocketHarness.reset()
   authenticateDispatchWorkspaceUser()

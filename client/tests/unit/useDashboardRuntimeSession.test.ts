@@ -912,9 +912,16 @@ describe('useDashboardRuntimeSession (T015)', () => {
       expect(result.current.transportStatus).toBe('connected')
     })
 
-    expect(socketHarness.spies.disconnect).toHaveBeenCalledTimes(1)
+    // Multiplexer keeps the shared physical socket open during edge switch
+    expect(socketHarness.spies.disconnect).toHaveBeenCalledTimes(0)
 
     unmount()
-    expect(socketHarness.spies.disconnect).toHaveBeenCalledTimes(2)
+    // Multiplexer delays disconnect by 150ms
+    await waitFor(
+      () => {
+        expect(socketHarness.spies.disconnect).toHaveBeenCalledTimes(1)
+      },
+      { timeout: 1000 },
+    )
   })
 })

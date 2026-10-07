@@ -62,6 +62,7 @@ export interface CloudRuntimeClient {
   startTelemetryOnlySession: (
     options: StartDashboardTelemetryOnlySessionOptions,
   ) => DashboardRuntimeSession
+  _resetForTesting?: () => void
 }
 
 const DEFAULT_SOCKET_PATH = '/socket.io'
@@ -367,30 +368,83 @@ export function createCloudRuntimeClient(
   socketFactory: DashboardSocketFactory = createDefaultSocket,
 ): CloudRuntimeClient {
   const activeSessions = new Map<UniqueSessionId, ActiveSession>()
+  let nextSessionId = 1
   let sharedSocket: DashboardSocketLike | null = null
   let disconnectTimeoutId: ReturnType<typeof setTimeout> | null = null
 
-  // We will define global handlers in subsequent tasks (T004, T005).
-  // For now, we declare their references so scheduleDisconnect can unregister them if needed,
-  // or we will just call socket.off() generically later.
-  
+  const handleConnect = () => {
+    const uniqueEdgeIds = new Set(Array.from(activeSessions.values()).map((s) => s.edgeId))
+    uniqueEdgeIds.forEach((edgeId) => {
+      if (sharedSocket) {
+        emitDashboardSubscribeRequest(sharedSocket, edgeId)
+      }
+    })
+    for (const session of activeSessions.values()) {
+      session.options.onTransportStatusChange?.('connected')
+    }
+  }
+
+  const handleDisconnect = () => {
+    for (const session of activeSessions.values()) {
+      session.options.onTransportStatusChange?.('reconnecting')
+    }
+  }
+
+  const handleConnectError = (error: unknown) => {
+    for (const session of activeSessions.values()) {
+      session.options.onTransportStatusChange?.('reconnecting')
+      session.options.onRuntimeError?.(
+        new Error(toErrorMessage(error, 'Не удалось подключить транспорт диспетчеризации.')),
+      )
+    }
+  }
+
+  const handleTelemetry = (payload: unknown) => {
+    for (const session of activeSessions.values()) {
+      const parsed = parseTelemetryEvent(payload, session.edgeId)
+      if (parsed) {
+        session.options.onTelemetry?.(parsed)
+      }
+    }
+  }
+
+  const handleEdgeStatus = (payload: unknown) => {
+    for (const session of activeSessions.values()) {
+      const parsed = parseEdgeStatusEvent(payload, session.edgeId)
+      if (parsed && 'onEdgeStatus' in session.options) {
+        session.options.onEdgeStatus?.(parsed)
+      }
+    }
+  }
+
+  const handleAlarmIncidentChanged = (payload: unknown) => {
+    for (const session of activeSessions.values()) {
+      const parsed = parseAlarmIncidentChangedEvent(payload, session.edgeId)
+      if (parsed && 'onAlarmIncidentChanged' in session.options) {
+        session.options.onAlarmIncidentChanged?.(parsed)
+      }
+    }
+  }
+
   const scheduleDisconnect = () => {
     if (disconnectTimeoutId) {
       clearTimeout(disconnectTimeoutId)
     }
-    
+
     disconnectTimeoutId = setTimeout(() => {
       if (activeSessions.size === 0 && sharedSocket) {
-        // Unregister global handlers (to be fully implemented in T004/T005)
-        // sharedSocket.off('connect', handleConnect) ...
+        sharedSocket.off('connect', handleConnect)
+        sharedSocket.off('disconnect', handleDisconnect)
+        sharedSocket.off('connect_error', handleConnectError)
+        sharedSocket.off('telemetry', handleTelemetry)
+        sharedSocket.off('edge_status', handleEdgeStatus)
+        sharedSocket.off(DASHBOARD_ALARM_INCIDENT_CHANGED_EVENT, handleAlarmIncidentChanged)
         sharedSocket.disconnect()
         sharedSocket = null
       }
     }, 150)
   }
 
-  // To prevent TS6133 unused variable error before T007
-  void scheduleDisconnect
 
   return {
     startSession(options: StartDashboardRuntimeSessionOptions): DashboardRuntimeSession {
@@ -404,7 +458,14 @@ export function createCloudRuntimeClient(
         throw new Error('Dashboard runtime session requires an authenticated token.')
       }
 
-      const socket = socketFactory(token)
+      const sessionId = String(nextSessionId++)
+      if (disconnectTimeoutId) {
+        clearTimeout(disconnectTimeoutId)
+        disconnectTimeoutId = null
+      }
+
+      activeSessions.set(sessionId, { edgeId, options })
+
       let disposed = false
 
       const notifyTransportStatus = (status: DashboardTransportStatus) => {
@@ -415,57 +476,26 @@ export function createCloudRuntimeClient(
         options.onTransportStatusChange?.(status)
       }
 
-      const handleConnect = () => {
-        notifyTransportStatus('connected')
-        emitDashboardSubscribeRequest(socket, edgeId)
-      }
-
-      const handleDisconnect = () => {
-        notifyTransportStatus('reconnecting')
-      }
-
-      const handleConnectError = (error: unknown) => {
-        notifyTransportStatus('reconnecting')
-        options.onRuntimeError?.(
-          new Error(toErrorMessage(error, 'Не удалось подключить транспорт runtime диспетчеризации.')),
-        )
-      }
-
-      const handleTelemetry = (payload: unknown) => {
-        const parsed = parseTelemetryEvent(payload, edgeId)
-        if (!parsed) {
-          return
+      if (!sharedSocket) {
+        sharedSocket = socketFactory(token)
+        sharedSocket.on('connect', handleConnect)
+        sharedSocket.on('disconnect', handleDisconnect)
+        sharedSocket.on('connect_error', handleConnectError)
+        sharedSocket.on('telemetry', handleTelemetry)
+        sharedSocket.on('edge_status', handleEdgeStatus)
+        sharedSocket.on(DASHBOARD_ALARM_INCIDENT_CHANGED_EVENT, handleAlarmIncidentChanged)
+        
+        notifyTransportStatus('connecting')
+        sharedSocket.connect()
+      } else {
+        if (sharedSocket.connected) {
+          notifyTransportStatus('connected')
+          emitDashboardSubscribeRequest(sharedSocket, edgeId)
+        } else {
+          notifyTransportStatus('connecting')
+          sharedSocket.connect()
         }
-
-        options.onTelemetry?.(parsed)
       }
-
-      const handleEdgeStatus = (payload: unknown) => {
-        const parsed = parseEdgeStatusEvent(payload, edgeId)
-        if (!parsed) {
-          return
-        }
-
-        options.onEdgeStatus?.(parsed)
-      }
-
-      const handleAlarmIncidentChanged = (payload: unknown) => {
-        const parsed = parseAlarmIncidentChangedEvent(payload, edgeId)
-        if (!parsed) {
-          return
-        }
-
-        options.onAlarmIncidentChanged?.(parsed)
-      }
-
-      notifyTransportStatus('connecting')
-      socket.on('connect', handleConnect)
-      socket.on('disconnect', handleDisconnect)
-      socket.on('connect_error', handleConnectError)
-      socket.on('telemetry', handleTelemetry)
-      socket.on('edge_status', handleEdgeStatus)
-      socket.on(DASHBOARD_ALARM_INCIDENT_CHANGED_EVENT, handleAlarmIncidentChanged)
-      socket.connect()
 
       return {
         edgeId,
@@ -475,15 +505,10 @@ export function createCloudRuntimeClient(
           }
 
           disposed = true
-          socket.off('connect', handleConnect)
-          socket.off('disconnect', handleDisconnect)
-          socket.off('connect_error', handleConnectError)
-          socket.off('telemetry', handleTelemetry)
-          socket.off('edge_status', handleEdgeStatus)
-          socket.off(DASHBOARD_ALARM_INCIDENT_CHANGED_EVENT, handleAlarmIncidentChanged)
-          socket.disconnect()
+          activeSessions.delete(sessionId)
+          scheduleDisconnect()
         },
-        isConnected: () => socket.connected,
+        isConnected: () => Boolean(sharedSocket?.connected),
       }
     },
     startTelemetryOnlySession(
@@ -499,7 +524,14 @@ export function createCloudRuntimeClient(
         throw new Error('Dashboard telemetry-only session requires an authenticated token.')
       }
 
-      const socket = socketFactory(token)
+      const sessionId = String(nextSessionId++)
+      if (disconnectTimeoutId) {
+        clearTimeout(disconnectTimeoutId)
+        disconnectTimeoutId = null
+      }
+
+      activeSessions.set(sessionId, { edgeId, options })
+
       let disposed = false
 
       const notifyTransportStatus = (status: DashboardTransportStatus) => {
@@ -510,37 +542,26 @@ export function createCloudRuntimeClient(
         options.onTransportStatusChange?.(status)
       }
 
-      const handleConnect = () => {
-        notifyTransportStatus('connected')
-        emitDashboardSubscribeRequest(socket, edgeId)
-      }
-
-      const handleDisconnect = () => {
-        notifyTransportStatus('reconnecting')
-      }
-
-      const handleConnectError = (error: unknown) => {
-        notifyTransportStatus('reconnecting')
-        options.onRuntimeError?.(
-          new Error(toErrorMessage(error, 'Не удалось подключить транспорт телеметрии.')),
-        )
-      }
-
-      const handleTelemetry = (payload: unknown) => {
-        const parsed = parseTelemetryEvent(payload, edgeId)
-        if (!parsed) {
-          return
+      if (!sharedSocket) {
+        sharedSocket = socketFactory(token)
+        sharedSocket.on('connect', handleConnect)
+        sharedSocket.on('disconnect', handleDisconnect)
+        sharedSocket.on('connect_error', handleConnectError)
+        sharedSocket.on('telemetry', handleTelemetry)
+        sharedSocket.on('edge_status', handleEdgeStatus)
+        sharedSocket.on(DASHBOARD_ALARM_INCIDENT_CHANGED_EVENT, handleAlarmIncidentChanged)
+        
+        notifyTransportStatus('connecting')
+        sharedSocket.connect()
+      } else {
+        if (sharedSocket.connected) {
+          notifyTransportStatus('connected')
+          emitDashboardSubscribeRequest(sharedSocket, edgeId)
+        } else {
+          notifyTransportStatus('connecting')
+          sharedSocket.connect()
         }
-
-        options.onTelemetry?.(parsed)
       }
-
-      notifyTransportStatus('connecting')
-      socket.on('connect', handleConnect)
-      socket.on('disconnect', handleDisconnect)
-      socket.on('connect_error', handleConnectError)
-      socket.on('telemetry', handleTelemetry)
-      socket.connect()
 
       return {
         edgeId,
@@ -550,13 +571,27 @@ export function createCloudRuntimeClient(
           }
 
           disposed = true
-          socket.off('connect', handleConnect)
-          socket.off('disconnect', handleDisconnect)
-          socket.off('connect_error', handleConnectError)
-          socket.off('telemetry', handleTelemetry)
-          socket.disconnect()
+          activeSessions.delete(sessionId)
+          scheduleDisconnect()
         },
-        isConnected: () => socket.connected,
+        isConnected: () => Boolean(sharedSocket?.connected),
+      }
+    },
+    _resetForTesting: () => {
+      activeSessions.clear()
+      if (disconnectTimeoutId) {
+        clearTimeout(disconnectTimeoutId)
+        disconnectTimeoutId = null
+      }
+      if (sharedSocket) {
+        sharedSocket.off('connect', handleConnect)
+        sharedSocket.off('disconnect', handleDisconnect)
+        sharedSocket.off('connect_error', handleConnectError)
+        sharedSocket.off('telemetry', handleTelemetry)
+        sharedSocket.off('edge_status', handleEdgeStatus)
+        sharedSocket.off(DASHBOARD_ALARM_INCIDENT_CHANGED_EVENT, handleAlarmIncidentChanged)
+        sharedSocket.disconnect()
+        sharedSocket = null
       }
     },
   }
