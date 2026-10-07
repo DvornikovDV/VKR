@@ -7,6 +7,7 @@ import (
 	"log"
 	"math"
 	"net"
+	"sort"
 	"strings"
 	"sync"
 	"syscall"
@@ -69,6 +70,7 @@ type modbusRegisterClient interface {
 	Open() error
 	Close() error
 	ReadRegister(address uint16, registerType modbus.RegType) (uint16, error)
+	ReadBytes(address uint16, quantity uint16, registerType modbus.RegType) ([]byte, error)
 	WriteRegister(address uint16, value uint16) error
 }
 
@@ -113,6 +115,102 @@ type modbusMetricMapping struct {
 	maxGap       uint16
 }
 
+type modbusChunk struct {
+	deviceID     string
+	registerType modbus.RegType
+	address      uint16
+	length       uint16
+	metrics      []modbusMetricMapping
+}
+
+func buildModbusChunks(mappings []modbusMetricMapping) []modbusChunk {
+	if len(mappings) == 0 {
+		return nil
+	}
+
+	grouped := make(map[string]map[modbus.RegType][]modbusMetricMapping)
+	for _, m := range mappings {
+		if grouped[m.deviceID] == nil {
+			grouped[m.deviceID] = make(map[modbus.RegType][]modbusMetricMapping)
+		}
+		grouped[m.deviceID][m.registerType] = append(grouped[m.deviceID][m.registerType], m)
+	}
+
+	var chunks []modbusChunk
+
+	for deviceID, types := range grouped {
+		for regType, metricList := range types {
+			sorted := append([]modbusMetricMapping(nil), metricList...)
+			sort.Slice(sorted, func(i, j int) bool {
+				return sorted[i].address < sorted[j].address
+			})
+
+			var currentChunk *modbusChunk
+			for _, m := range sorted {
+				length := uint16(1)
+				if m.dataType == modbusDataTypeUint32 || m.dataType == modbusDataTypeInt32 || m.dataType == modbusDataTypeFloat32 {
+					length = 2
+				}
+
+				if currentChunk == nil {
+					currentChunk = &modbusChunk{
+						deviceID:     deviceID,
+						registerType: regType,
+						address:      m.address,
+						length:       length,
+						metrics:      []modbusMetricMapping{m},
+					}
+					continue
+				}
+				
+				metricEnd := m.address + length
+				chunkEnd := currentChunk.address + currentChunk.length
+				
+				var gap uint16
+				if m.address > chunkEnd {
+					gap = m.address - chunkEnd
+				} else {
+					gap = 0
+				}
+				
+				newLength := currentChunk.length
+				if metricEnd > chunkEnd {
+					newLength = metricEnd - currentChunk.address
+				}
+
+				if gap <= m.maxGap && newLength <= 125 {
+					currentChunk.length = newLength
+					currentChunk.metrics = append(currentChunk.metrics, m)
+				} else {
+					chunks = append(chunks, *currentChunk)
+					currentChunk = &modbusChunk{
+						deviceID:     deviceID,
+						registerType: regType,
+						address:      m.address,
+						length:       length,
+						metrics:      []modbusMetricMapping{m},
+					}
+				}
+			}
+			if currentChunk != nil {
+				chunks = append(chunks, *currentChunk)
+			}
+		}
+	}
+
+	sort.Slice(chunks, func(i, j int) bool {
+		if chunks[i].deviceID != chunks[j].deviceID {
+			return chunks[i].deviceID < chunks[j].deviceID
+		}
+		if chunks[i].registerType != chunks[j].registerType {
+			return chunks[i].registerType < chunks[j].registerType
+		}
+		return chunks[i].address < chunks[j].address
+	})
+
+	return chunks
+}
+
 type addressSpan struct {
 	metric string
 	start  uint16
@@ -135,6 +233,7 @@ type modbusAppliedDefinition struct {
 	sink            Sink
 	connection      any
 	mappings        []modbusMetricMapping
+	chunks          []modbusChunk
 	commandMappings []modbusCommandMapping
 	cancel          context.CancelFunc
 	runDone         chan struct{}
@@ -188,6 +287,7 @@ type modbusAdapter struct {
 	ioFailureStreak     bool
 	reconnectNotify     chan struct{}
 	mappings            []modbusMetricMapping
+	chunks              []modbusChunk
 	commandMappings     []modbusCommandMapping
 	commandObservations map[modbusObservationKey]modbusObservationState
 	observationNotify   chan struct{}
@@ -237,11 +337,12 @@ func (a *modbusAdapter) applyDefinition(definition Definition, sink Sink, connec
 	if err != nil {
 		return err
 	}
+	chunks := buildModbusChunks(mappings)
 	a.stopRun()
 	a.resetCommandObservations()
 	ctx, cancel := context.WithCancel(context.Background())
 	runDone := make(chan struct{})
-	applied := modbusAppliedDefinition{sourceID: sourceID, sink: sink, connection: connection, mappings: mappings, commandMappings: commandMappings, cancel: cancel, runDone: runDone, settleDelay: settleDelay}
+	applied := modbusAppliedDefinition{sourceID: sourceID, sink: sink, connection: connection, mappings: mappings, chunks: chunks, commandMappings: commandMappings, cancel: cancel, runDone: runDone, settleDelay: settleDelay}
 	var initialConnectionErr error
 	if err := a.replaceClient(ctx, applied, modbusReconnectStateConnected); err != nil {
 		if !allowInitialDisconnect {
@@ -284,6 +385,7 @@ func (a *modbusAdapter) Close() error {
 	a.sink = nil
 	a.connection = nil
 	a.mappings = nil
+	a.chunks = nil
 	a.commandMappings = nil
 	a.closed = true
 	a.mu.Unlock()
@@ -396,6 +498,7 @@ func (a *modbusAdapter) installAppliedDefinitionLocked(client modbusRegisterClie
 	a.transportFailures = 0
 	a.ioFailureStreak = false
 	a.mappings = applied.mappings
+	a.chunks = applied.chunks
 	a.commandMappings = applied.commandMappings
 	a.cancel = applied.cancel
 	a.runDone = applied.runDone
@@ -501,16 +604,16 @@ func (a *modbusAdapter) pollOnce() (int, error) {
 }
 
 func (a *modbusAdapter) pollOnceResult() (modbusPollResult, error) {
-	sourceID, sink, client, mappings, err := a.snapshot()
+	sourceID, sink, client, _, chunks, err := a.snapshot()
 	if err != nil {
 		return modbusPollResult{}, err
 	}
 
 	result := modbusPollResult{}
-	pending := make([]modbusPendingReading, 0, len(mappings))
+	pending := make([]modbusPendingReading, 0)
 	var lastTransportErr error
-	for _, mapping := range mappings {
-		value, observationTransaction, readErr := a.readModbusRegister(client, mapping)
+	for _, chunk := range chunks {
+		bytes, observationTransaction, readErr := a.readModbusChunk(client, chunk)
 		ts := a.now().UnixMilli()
 		if readErr != nil {
 			result.ioFailure = true
@@ -519,7 +622,7 @@ func (a *modbusAdapter) pollOnceResult() (modbusPollResult, error) {
 				SourceID: sourceID,
 				Severity: SeverityError,
 				Code:     modbusReadFaultCode(readErr),
-				Message:  fmt.Sprintf("modbus read failed for device %q metric %q: %v", mapping.deviceID, mapping.metric, readErr),
+				Message:  fmt.Sprintf("modbus read failed for device %q chunk address %d: %v", chunk.deviceID, chunk.address, readErr),
 				TS:       ts,
 			})
 			if isModbusReconnectCandidate(readErr) {
@@ -529,18 +632,32 @@ func (a *modbusAdapter) pollOnceResult() (modbusPollResult, error) {
 			continue
 		}
 
-		converted := convertModbusValue(value, mapping)
-		acquired := modbusPendingReading{
-			reading: RawReading{
-				SourceID: sourceID,
-				DeviceID: mapping.deviceID,
-				Metric:   mapping.metric,
-				Value:    converted,
-				TS:       ts,
-			},
-			transactionSequence: observationTransaction,
+		for _, mapping := range chunk.metrics {
+			offset := (mapping.address - chunk.address) * 2
+			
+			length := uint16(2)
+			if mapping.dataType == modbusDataTypeUint32 || mapping.dataType == modbusDataTypeInt32 || mapping.dataType == modbusDataTypeFloat32 {
+				length = 4
+			}
+
+			if int(offset+length) > len(bytes) {
+				continue
+			}
+
+			metricBytes := bytes[offset : offset+length]
+			converted := convertModbusValue(metricBytes, mapping)
+			acquired := modbusPendingReading{
+				reading: RawReading{
+					SourceID: sourceID,
+					DeviceID: mapping.deviceID,
+					Metric:   mapping.metric,
+					Value:    converted,
+					TS:       ts,
+				},
+				transactionSequence: observationTransaction,
+			}
+			pending = append(pending, acquired)
 		}
-		pending = append(pending, acquired)
 	}
 
 	if result.transportFailure {
@@ -677,6 +794,17 @@ func (a *modbusAdapter) readModbusRegister(client modbusRegisterClient, mapping 
 	return value, a.nextModbusTransactionSequenceLocked(), err
 }
 
+func (a *modbusAdapter) readModbusChunk(client modbusRegisterClient, chunk modbusChunk) ([]byte, uint64, error) {
+	a.transactionMu.Lock()
+	defer a.transactionMu.Unlock()
+
+	if !a.isCurrentClientLocked(client) {
+		return nil, a.nextModbusTransactionSequenceLocked(), errModbusClientSnapshotStale
+	}
+	bytes, err := client.ReadBytes(chunk.address, chunk.length, chunk.registerType)
+	return bytes, a.nextModbusTransactionSequenceLocked(), err
+}
+
 func (a *modbusAdapter) writeModbusCommandRegister(client modbusRegisterClient, address uint16, value uint16) (uint64, error) {
 	a.transactionMu.Lock()
 	defer a.transactionMu.Unlock()
@@ -719,19 +847,20 @@ func (a *modbusAdapter) nextModbusTransactionSequenceLocked() uint64 {
 	return a.transactionSequence
 }
 
-func (a *modbusAdapter) snapshot() (string, Sink, modbusRegisterClient, []modbusMetricMapping, error) {
+func (a *modbusAdapter) snapshot() (string, Sink, modbusRegisterClient, []modbusMetricMapping, []modbusChunk, error) {
 	a.mu.RLock()
 	defer a.mu.RUnlock()
 
 	if a.closed || a.sink == nil {
-		return "", nil, nil, nil, errModbusAdapterNotRunning
+		return "", nil, nil, nil, nil, errModbusAdapterNotRunning
 	}
 	if (a.reconnectState != modbusReconnectStateConnected && a.reconnectState != modbusReconnectStateReconnecting) || a.client == nil {
-		return "", nil, nil, nil, modbusSourceUnavailableError{state: a.reconnectState}
+		return "", nil, nil, nil, nil, modbusSourceUnavailableError{state: a.reconnectState}
 	}
 
 	mappings := append([]modbusMetricMapping(nil), a.mappings...)
-	return a.sourceID, a.sink, a.client, mappings, nil
+	chunks := append([]modbusChunk(nil), a.chunks...)
+	return a.sourceID, a.sink, a.client, mappings, chunks, nil
 }
 
 func (a *modbusAdapter) commandSnapshot(deviceID string, command string) (modbusRegisterClient, modbusCommandMapping, bool, error) {
@@ -872,6 +1001,7 @@ func (a *modbusAdapter) reconnectDefinitionSnapshot() (modbusAppliedDefinition, 
 		connection:      a.connection,
 		settleDelay:     a.settleDelay,
 		mappings:        append([]modbusMetricMapping(nil), a.mappings...),
+		chunks:          append([]modbusChunk(nil), a.chunks...),
 		commandMappings: append([]modbusCommandMapping(nil), a.commandMappings...),
 		cancel:          a.cancel,
 		runDone:         a.runDone,
@@ -1089,6 +1219,10 @@ func (c *simonvetterModbusClient) Close() error {
 
 func (c *simonvetterModbusClient) ReadRegister(address uint16, registerType modbus.RegType) (uint16, error) {
 	return c.client.ReadRegister(address, registerType)
+}
+
+func (c *simonvetterModbusClient) ReadBytes(address uint16, quantity uint16, registerType modbus.RegType) ([]byte, error) {
+	return c.client.ReadBytes(address, quantity, registerType)
 }
 
 func (c *simonvetterModbusClient) WriteRegister(address uint16, value uint16) error {
@@ -1342,7 +1476,12 @@ func parseDataType(raw any) (modbusMetricDataType, error) {
 	}
 }
 
-func convertModbusValue(value uint16, mapping modbusMetricMapping) any {
+func convertModbusValue(b []byte, mapping modbusMetricMapping) any {
+	if len(b) < 2 {
+		return float64(0)
+	}
+	value := uint16(b[0])<<8 | uint16(b[1])
+
 	if mapping.valueType == "boolean" {
 		return value != 0
 	}

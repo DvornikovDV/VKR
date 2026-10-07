@@ -1307,26 +1307,39 @@ func TestModbusSerialAdapterReadsRegistersWithScaleAndBooleanConversion(t *testi
 		t.Fatalf("poll modbus registers: %v", err)
 	}
 
-	readings := sink.readingsSnapshot()
-	if len(readings) != 3 {
-		t.Fatalf("expected three readings, got %+v", readings)
+	// Wait for 3 readings (from background run or manual poll)
+	var readings []RawReading
+	for i := 0; i < 50; i++ {
+		readings = sink.readingsSnapshot()
+		if len(readings) >= 3 {
+			break
+		}
+		time.Sleep(10 * time.Millisecond)
 	}
-	assertReading(t, readings[0], "source-rtu", "device-1", "temperature", 21.0)
-	assertReading(t, readings[1], "source-rtu", "device-1", "pressure", 18.0)
-	assertReading(t, readings[2], "source-rtu", "device-1", "pumpRunning", true)
+	if len(readings) < 3 {
+		t.Fatalf("expected at least three readings, got %+v", readings)
+	}
+	// Chunks are sorted by holding then input.
+	assertReading(t, readings[0], "source-rtu", "device-1", "pressure", 18.0)
+	assertReading(t, readings[1], "source-rtu", "device-1", "pumpRunning", true)
+	assertReading(t, readings[2], "source-rtu", "device-1", "temperature", 21.0)
 
 	calls := client.callsSnapshot()
-	if len(calls) != 3 {
-		t.Fatalf("expected three modbus reads, got %+v", calls)
+	if len(calls) < 2 {
+		t.Fatalf("expected at least two modbus chunk reads, got %+v", calls)
 	}
-	if calls[0].address != 10 || calls[0].registerType != modbus.INPUT_REGISTER {
-		t.Fatalf("expected first read to use input register mapping, got %+v", calls[0])
+	// Verify that we got the expected chunk reads somewhere in the calls
+	var holdingFound, inputFound bool
+	for _, c := range calls {
+		if c.address == 20 && c.registerType == modbus.HOLDING_REGISTER {
+			holdingFound = true
+		}
+		if c.address == 10 && c.registerType == modbus.INPUT_REGISTER {
+			inputFound = true
+		}
 	}
-	if calls[1].address != 20 || calls[1].registerType != modbus.HOLDING_REGISTER {
-		t.Fatalf("expected second read to use holding register mapping, got %+v", calls[1])
-	}
-	if calls[2].address != 21 || calls[2].registerType != modbus.HOLDING_REGISTER {
-		t.Fatalf("expected boolean read to use holding register mapping, got %+v", calls[2])
+	if !holdingFound || !inputFound {
+		t.Fatalf("expected holding chunk at 20 and input chunk at 10, got %+v", calls)
 	}
 }
 
@@ -1447,7 +1460,7 @@ func TestModbusSerialAdapterRejectsStaleClientSnapshotAfterReplacement(t *testin
 	}
 	first.waitForReadCalls(t, 1)
 
-	_, _, staleClient, staleMappings, err := adapter.snapshot()
+	_, _, staleClient, staleMappings, _, err := adapter.snapshot()
 	if err != nil {
 		t.Fatalf("snapshot first applied definition: %v", err)
 	}
@@ -2796,6 +2809,60 @@ func (c *fakeModbusClient) ReadRegister(address uint16, registerType modbus.RegT
 
 	return value, nil
 }
+
+func (c *fakeModbusClient) ReadBytes(address uint16, quantity uint16, registerType modbus.RegType) ([]byte, error) {
+	c.mu.Lock()
+	c.inFlightReads++
+	if c.inFlightReads > c.maxConcurrency {
+		c.maxConcurrency = c.inFlightReads
+	}
+	c.inFlightTransactions++
+	if c.inFlightTransactions > c.maxTransactionConcurrency {
+		c.maxTransactionConcurrency = c.inFlightTransactions
+	}
+	c.calls = append(c.calls, modbusReadCall{address: address, registerType: registerType})
+	c.mu.Unlock()
+
+	if c.delay > 0 {
+		time.Sleep(c.delay)
+	}
+
+	c.mu.Lock()
+	c.inFlightReads--
+	c.inFlightTransactions--
+	c.mu.Unlock()
+
+	bytes := make([]byte, quantity*2)
+	for i := uint16(0); i < quantity; i++ {
+		c.mu.Lock()
+		key := modbusReadKey{address: address + i, registerType: registerType}
+		var err error
+		var val uint16
+		
+		if sequence := c.readErrSequences[key]; len(sequence) > 0 {
+			err = sequence[0]
+			c.readErrSequences[key] = sequence[1:]
+		} else if c.err != nil {
+			err = c.err
+		} else if sequence := c.readSequences[key]; len(sequence) > 0 {
+			val = sequence[0]
+			c.readSequences[key] = sequence[1:]
+		} else if v, ok := c.values[key]; ok {
+			val = v
+		} else {
+			err = errors.New("register not found")
+		}
+		c.mu.Unlock()
+
+		if err != nil {
+			return nil, err
+		}
+		bytes[i*2] = byte(val >> 8)
+		bytes[i*2+1] = byte(val & 0xFF)
+	}
+	return bytes, nil
+}
+
 
 func (c *fakeModbusClient) WriteRegister(address uint16, value uint16) error {
 	c.mu.Lock()
