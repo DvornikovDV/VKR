@@ -45,6 +45,7 @@ When writing a prompt, task brief, or handoff for a skill, agent, or another con
 10. Strictly use native tools (`grep_search`, `view_file`, `list_dir`) for filesystem operations. Do not run `grep`, `findstr`, `cat`, or `ls` via the terminal.
 11. Always run `view_file` immediately before `replace_file_content` to guarantee correct text targeting and line numbers.
 12. Unit tests must be fully isolated. When testing Mongoose services, never connect to a real DB; use `vi.mock()` with a factory that implements `Object.assign` for proper model instantiation.
+13. All draft/cursed specification documents must be placed exclusively in the `/doc_cursed` directory.
 
 ## Working Style
 
