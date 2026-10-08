@@ -12,6 +12,7 @@ sources:
       port: 502
       timeoutMs: 500
       slaveId: 1
+      maxGap: 10
     devices:
       # --- Системное время ---
       - deviceId: system_time

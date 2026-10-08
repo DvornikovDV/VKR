@@ -117,7 +117,6 @@ type modbusMetricMapping struct {
 }
 
 type modbusChunk struct {
-	deviceID     string
 	registerType modbus.RegType
 	address      uint16
 	length       uint16
@@ -129,80 +128,70 @@ func buildModbusChunks(mappings []modbusMetricMapping) []modbusChunk {
 		return nil
 	}
 
-	grouped := make(map[string]map[modbus.RegType][]modbusMetricMapping)
+	grouped := make(map[modbus.RegType][]modbusMetricMapping)
 	for _, m := range mappings {
-		if grouped[m.deviceID] == nil {
-			grouped[m.deviceID] = make(map[modbus.RegType][]modbusMetricMapping)
-		}
-		grouped[m.deviceID][m.registerType] = append(grouped[m.deviceID][m.registerType], m)
+		grouped[m.registerType] = append(grouped[m.registerType], m)
 	}
 
 	var chunks []modbusChunk
 
-	for deviceID, types := range grouped {
-		for regType, metricList := range types {
-			sorted := append([]modbusMetricMapping(nil), metricList...)
-			sort.Slice(sorted, func(i, j int) bool {
-				return sorted[i].address < sorted[j].address
-			})
+	for regType, metricList := range grouped {
+		sorted := append([]modbusMetricMapping(nil), metricList...)
+		sort.Slice(sorted, func(i, j int) bool {
+			return sorted[i].address < sorted[j].address
+		})
 
-			var currentChunk *modbusChunk
-			for _, m := range sorted {
-				length := uint16(1)
-				if m.dataType == modbusDataTypeUint32 || m.dataType == modbusDataTypeInt32 || m.dataType == modbusDataTypeFloat32 {
-					length = 2
-				}
-
-				if currentChunk == nil {
-					currentChunk = &modbusChunk{
-						deviceID:     deviceID,
-						registerType: regType,
-						address:      m.address,
-						length:       length,
-						metrics:      []modbusMetricMapping{m},
-					}
-					continue
-				}
-				
-				metricEnd := m.address + length
-				chunkEnd := currentChunk.address + currentChunk.length
-				
-				var gap uint16
-				if m.address > chunkEnd {
-					gap = m.address - chunkEnd
-				} else {
-					gap = 0
-				}
-				
-				newLength := currentChunk.length
-				if metricEnd > chunkEnd {
-					newLength = metricEnd - currentChunk.address
-				}
-
-				if gap <= m.maxGap && newLength <= 125 {
-					currentChunk.length = newLength
-					currentChunk.metrics = append(currentChunk.metrics, m)
-				} else {
-					chunks = append(chunks, *currentChunk)
-					currentChunk = &modbusChunk{
-						deviceID:     deviceID,
-						registerType: regType,
-						address:      m.address,
-						length:       length,
-						metrics:      []modbusMetricMapping{m},
-					}
-				}
+		var currentChunk *modbusChunk
+		for _, m := range sorted {
+			length := uint16(1)
+			if m.dataType == modbusDataTypeUint32 || m.dataType == modbusDataTypeInt32 || m.dataType == modbusDataTypeFloat32 {
+				length = 2
 			}
-			if currentChunk != nil {
+
+			if currentChunk == nil {
+				currentChunk = &modbusChunk{
+					registerType: regType,
+					address:      m.address,
+					length:       length,
+					metrics:      []modbusMetricMapping{m},
+				}
+				continue
+			}
+			
+			metricEnd := m.address + length
+			chunkEnd := currentChunk.address + currentChunk.length
+			
+			var gap uint16
+			if m.address > chunkEnd {
+				gap = m.address - chunkEnd
+			} else {
+				gap = 0
+			}
+			
+			newLength := currentChunk.length
+			if metricEnd > chunkEnd {
+				newLength = metricEnd - currentChunk.address
+			}
+
+			if gap <= m.maxGap && newLength <= 125 {
+				currentChunk.length = newLength
+				currentChunk.metrics = append(currentChunk.metrics, m)
+			} else {
 				chunks = append(chunks, *currentChunk)
+				currentChunk = &modbusChunk{
+					registerType: regType,
+					address:      m.address,
+					length:       length,
+					metrics:      []modbusMetricMapping{m},
+				}
 			}
+		}
+		if currentChunk != nil {
+			chunks = append(chunks, *currentChunk)
 		}
 	}
 
 	sort.Slice(chunks, func(i, j int) bool {
-		if chunks[i].deviceID != chunks[j].deviceID {
-			return chunks[i].deviceID < chunks[j].deviceID
-		}
 		if chunks[i].registerType != chunks[j].registerType {
 			return chunks[i].registerType < chunks[j].registerType
 		}
@@ -336,7 +325,7 @@ func (a *modbusAdapter) applyDefinition(definition Definition, sink Sink, connec
 	if sourceID == "" {
 		return fmt.Errorf("modbus sourceId is required")
 	}
-	mappings, commandMappings, err := parseModbusMappings(definition.Devices)
+	mappings, commandMappings, err := parseModbusMappings(definition.Connection, definition.Devices)
 	if err != nil {
 		return err
 	}
@@ -625,7 +614,7 @@ func (a *modbusAdapter) pollOnceResult() (modbusPollResult, error) {
 				SourceID: sourceID,
 				Severity: SeverityError,
 				Code:     modbusReadFaultCode(readErr),
-				Message:  fmt.Sprintf("modbus read failed for device %q chunk address %d: %v", chunk.deviceID, chunk.address, readErr),
+				Message:  fmt.Sprintf("modbus read failed for chunk address %d: %v", chunk.address, readErr),
 				TS:       ts,
 			})
 			if isModbusReconnectCandidate(readErr) {
@@ -866,7 +855,7 @@ func (a *modbusAdapter) readModbusChunk(client modbusRegisterClient, chunk modbu
 	if !a.isCurrentClientLocked(client) {
 		return nil, a.nextModbusTransactionSequenceLocked(), errModbusClientSnapshotStale
 	}
-	bytes, err := client.ReadBytes(chunk.address, chunk.length, chunk.registerType)
+	bytes, err := client.ReadBytes(chunk.address, chunk.length*2, chunk.registerType)
 	return bytes, a.nextModbusTransactionSequenceLocked(), err
 }
 
@@ -1303,10 +1292,22 @@ func (c *simonvetterModbusClient) WriteBytes(address uint16, values []byte) erro
 	return c.client.WriteBytes(address, values)
 }
 
-func parseModbusMappings(devices []DeviceDefinition) ([]modbusMetricMapping, []modbusCommandMapping, error) {
+func parseModbusMappings(connection any, devices []DeviceDefinition) ([]modbusMetricMapping, []modbusCommandMapping, error) {
 	if len(devices) == 0 {
 		return nil, nil, fmt.Errorf("modbus serial devices must not be empty")
 	}
+
+	connMap, ok := connection.(map[string]any)
+	if !ok {
+		return nil, nil, fmt.Errorf("modbus connection must be an object")
+	}
+
+	maxGap := uint16(0)
+	parsedMaxGap, err := optionalUintRange(connMap, "maxGap", "connection.maxGap", 0, 125)
+	if err != nil {
+		return nil, nil, err
+	}
+	maxGap = uint16(parsedMaxGap)
 
 	mappings := make([]modbusMetricMapping, 0)
 	commandMappings := make([]modbusCommandMapping, 0)
@@ -1317,15 +1318,6 @@ func parseModbusMappings(devices []DeviceDefinition) ([]modbusMetricMapping, []m
 		}
 		if len(device.Metrics) == 0 {
 			return nil, nil, fmt.Errorf("devices[%d].metrics must not be empty", i)
-		}
-
-		maxGap := uint16(0)
-		if device.Address != nil {
-			parsedMaxGap, err := optionalUintRange(device.Address, "maxGap", "address.maxGap", 0, 125)
-			if err != nil {
-				return nil, nil, fmt.Errorf("devices[%d].%w", i, err)
-			}
-			maxGap = uint16(parsedMaxGap)
 		}
 
 		usedAddresses := make(map[modbus.RegType][]addressSpan)

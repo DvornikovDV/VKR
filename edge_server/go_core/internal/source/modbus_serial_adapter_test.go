@@ -2818,8 +2818,8 @@ func (c *fakeModbusClient) ReadBytes(address uint16, quantity uint16, registerTy
 	c.inFlightTransactions--
 	c.mu.Unlock()
 
-	bytes := make([]byte, quantity*2)
-	for i := uint16(0); i < quantity; i++ {
+	bytes := make([]byte, quantity)
+	for i := uint16(0); i < quantity/2; i++ {
 		c.mu.Lock()
 		key := modbusReadKey{address: address + i, registerType: registerType}
 		var err error

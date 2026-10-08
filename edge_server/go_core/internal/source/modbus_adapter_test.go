@@ -111,7 +111,7 @@ func TestParseModbusMappings_OverlapDetection(t *testing.T) {
 
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
-			_, _, err := parseModbusMappings(tc.devices)
+			_, _, err := parseModbusMappings(map[string]any{}, tc.devices)
 			if tc.wantErr != "" {
 				if err == nil {
 					t.Fatalf("expected error containing %q, got nil", tc.wantErr)
@@ -150,7 +150,7 @@ func TestParseModbusMappings_ParsesNewFields(t *testing.T) {
 		},
 	}
 
-	mappings, _, err := parseModbusMappings(devices)
+	mappings, _, err := parseModbusMappings(map[string]any{"maxGap": 10}, devices)
 	if err != nil {
 		t.Fatalf("unexpected error: %v", err)
 	}
