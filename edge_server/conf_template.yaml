@@ -1,0 +1,196 @@
+batch:
+  intervalMs: 1000
+  maxReadings: 100
+
+sources:
+  - sourceId: my_local_plc
+    adapterKind: modbus_tcp 
+    enabled: true
+    pollIntervalMs: 1000
+    connection:
+      host: "192.168.158.253" 
+      port: 502
+      timeoutMs: 500
+      slaveId: 1
+    devices:
+      # --- Системное время ---
+      - deviceId: system_time
+        metrics:
+          - metric: year
+            valueType: number
+            mapping: { registerType: holding, address: 0, dataType: int16, scale: 1 }
+          - metric: month
+            valueType: number
+            mapping: { registerType: holding, address: 1, dataType: int16, scale: 1 }
+          - metric: day
+            valueType: number
+            mapping: { registerType: holding, address: 2, dataType: int16, scale: 1 }
+          - metric: hour
+            valueType: number
+            mapping: { registerType: holding, address: 3, dataType: int16, scale: 1 }
+          - metric: minute
+            valueType: number
+            mapping: { registerType: holding, address: 4, dataType: int16, scale: 1 }
+          - metric: second
+            valueType: number
+            mapping: { registerType: holding, address: 5, dataType: int16, scale: 1 }
+
+      # --- 1-1: Температура воды на входе котла ---
+      - deviceId: water_inlet_temp
+        metrics:
+          - metric: setpoint
+            valueType: number
+            mapping: { registerType: holding, address: 12, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: value
+            valueType: number
+            mapping: { registerType: holding, address: 14, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: status
+            valueType: number
+            mapping: { registerType: holding, address: 16, dataType: uint16, scale: 1 }
+          - metric: mt
+            valueType: number
+            mapping: { registerType: holding, address: 17, dataType: uint16, scale: 1 }
+
+      # --- 1-2: Давление воды на входе котла ---
+      - deviceId: water_inlet_pressure
+        metrics:
+          - metric: setpoint
+            valueType: number
+            mapping: { registerType: holding, address: 18, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: value
+            valueType: number
+            mapping: { registerType: holding, address: 20, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: status
+            valueType: number
+            mapping: { registerType: holding, address: 22, dataType: uint16, scale: 1 }
+          - metric: mt
+            valueType: number
+            mapping: { registerType: holding, address: 23, dataType: uint16, scale: 1 }
+
+      # --- 2-1: Давление основного воздуха ---
+      - deviceId: main_air_pressure
+        metrics:
+          - metric: setpoint
+            valueType: number
+            mapping: { registerType: holding, address: 24, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: value
+            valueType: number
+            mapping: { registerType: holding, address: 26, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: status
+            valueType: number
+            mapping: { registerType: holding, address: 28, dataType: uint16, scale: 1 }
+          - metric: mt
+            valueType: number
+            mapping: { registerType: holding, address: 29, dataType: uint16, scale: 1 }
+
+      # --- 2-2: Давление вторичного воздуха ---
+      - deviceId: secondary_air_pressure
+        metrics:
+          - metric: setpoint
+            valueType: number
+            mapping: { registerType: holding, address: 30, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: value
+            valueType: number
+            mapping: { registerType: holding, address: 32, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: status
+            valueType: number
+            mapping: { registerType: holding, address: 34, dataType: uint16, scale: 1 }
+          - metric: mt
+            valueType: number
+            mapping: { registerType: holding, address: 35, dataType: uint16, scale: 1 }
+
+      # --- 3-1: Разрежение в топке котла ---
+      - deviceId: furnace_draft
+        metrics:
+          - metric: setpoint
+            valueType: number
+            mapping: { registerType: holding, address: 36, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: value
+            valueType: number
+            mapping: { registerType: holding, address: 38, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: status
+            valueType: number
+            mapping: { registerType: holding, address: 40, dataType: uint16, scale: 1 }
+          - metric: mt
+            valueType: number
+            mapping: { registerType: holding, address: 41, dataType: uint16, scale: 1 }
+
+      # --- 3-2: Расход воды через котел ---
+      - deviceId: boiler_water_flow
+        metrics:
+          - metric: setpoint
+            valueType: number
+            mapping: { registerType: holding, address: 42, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: value
+            valueType: number
+            mapping: { registerType: holding, address: 44, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: status
+            valueType: number
+            mapping: { registerType: holding, address: 46, dataType: uint16, scale: 1 }
+          - metric: mt
+            valueType: number
+            mapping: { registerType: holding, address: 47, dataType: uint16, scale: 1 }
+
+      # --- 4-1: Температура воды на выходе котла ---
+      - deviceId: water_outlet_temp
+        metrics:
+          - metric: setpoint
+            valueType: number
+            mapping: { registerType: holding, address: 48, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: value
+            valueType: number
+            mapping: { registerType: holding, address: 50, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: status
+            valueType: number
+            mapping: { registerType: holding, address: 52, dataType: uint16, scale: 1 }
+          - metric: mt
+            valueType: number
+            mapping: { registerType: holding, address: 53, dataType: uint16, scale: 1 }
+
+      # --- 4-2: Давление воды на выходе котла ---
+      - deviceId: water_outlet_pressure
+        metrics:
+          - metric: setpoint
+            valueType: number
+            mapping: { registerType: holding, address: 54, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: value
+            valueType: number
+            mapping: { registerType: holding, address: 56, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: status
+            valueType: number
+            mapping: { registerType: holding, address: 58, dataType: uint16, scale: 1 }
+          - metric: mt
+            valueType: number
+            mapping: { registerType: holding, address: 59, dataType: uint16, scale: 1 }
+
+      # --- 5-1: Температура дымовых газов ---
+      - deviceId: flue_gas_temp
+        metrics:
+          - metric: setpoint
+            valueType: number
+            mapping: { registerType: holding, address: 60, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: value
+            valueType: number
+            mapping: { registerType: holding, address: 62, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: status
+            valueType: number
+            mapping: { registerType: holding, address: 64, dataType: uint16, scale: 1 }
+          - metric: mt
+            valueType: number
+            mapping: { registerType: holding, address: 65, dataType: uint16, scale: 1 }
+
+      # --- 5-2: Температура наружного воздуха ---
+      - deviceId: outdoor_temp
+        metrics:
+          - metric: setpoint
+            valueType: number
+            mapping: { registerType: holding, address: 66, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: value
+            valueType: number
+            mapping: { registerType: holding, address: 68, dataType: float32, byteOrder: CDAB, scale: 1 }
+          - metric: status
+            valueType: number
+            mapping: { registerType: holding, address: 70, dataType: uint16, scale: 1 }
+          - metric: mt
+            valueType: number
+            mapping: { registerType: holding, address: 71, dataType: uint16, scale: 1 }
