@@ -18,6 +18,7 @@ These instructions apply to the whole repository. More specific `AGENTS.md` file
 - When using an English term in explanations, add a Russian gloss or translation at least once nearby.
 - Documentation files must be written in English unless the user explicitly requests otherwise.
 - Code, identifiers, and code comments must be written in English.
+- Do not use anthropomorphic language, do not apologize, and do not promise to 'learn'. Acknowledge technical corrections dryly and proceed.
 
 ## Prompt Writing
 
@@ -36,7 +37,7 @@ When writing a prompt, task brief, or handoff for a skill, agent, or another con
 1. Keep module boundaries strict. Reuse code across modules only through an API or a package.
 2. Do not introduce global state through `window.*` or `global.*`, except for short-lived local debugging that is clearly isolated.
 3. Never hardcode secrets, tokens, credentials, URLs, or IP addresses. Use environment variables or configuration.
-4. If a file is not yet open, locate it in the repository and read it before changing behavior that depends on it.
+4. Before answering technical questions, proposing architecture, or planning slices concerning a module, you MUST locate and read the module's `AGENTS.md` and related docs. Do not make assumptions without consulting the repository's documentation.
 5. Do not put AI-maintenance notes, `.gitignore` details, or local machine notes into README files.
 6. Do not read `Note.md` files.
 7. Use Windows-compatible shell commands only. PowerShell does not support `&&`; use `cmd /c "cmd1 & cmd2"` for chaining.
@@ -46,6 +47,7 @@ When writing a prompt, task brief, or handoff for a skill, agent, or another con
 11. Always run `view_file` immediately before `replace_file_content` to guarantee correct text targeting and line numbers.
 12. Unit tests must be fully isolated. When testing Mongoose services, never connect to a real DB; use `vi.mock()` with a factory that implements `Object.assign` for proper model instantiation.
 13. All draft/cursed specification documents must be placed exclusively in the `/doc_cursed` directory.
+14. Never propose a slice, plan, or UI change without running `view_file` or `grep_search` to confirm the exact current state of the affected source files.
 
 ## Working Style
 
@@ -71,6 +73,13 @@ When writing a prompt, task brief, or handoff for a skill, agent, or another con
 - UI-facing automated tests are appropriate only when they prove non-visual behavior such as routing, submitted payloads, state transitions, permissions, error handling, or API orchestration.
 - Do not replace a focused deterministic behavior test with a browser-driven end-to-end flow that depends on login, seeded accounts, timing, or unrelated services.
 - Do not automate a manual browser smoke merely to reproduce actions that are more reliably and directly verified by behavioral tests; keep browser smoke focused on visual and human interaction checks.
+
+## Project Documentation
+
+- `/doc_cursed`: Drafts of mechanics (not all active/implemented).
+- `/doc`: Architectural sketches (not all up to date).
+- `/specs`: Development specifications (more fundamental) and slice plans (fixes, new mechanics, refactors).
+- `ARCHITECTURE.md`: Global architecture overview.
 
 ## Local AGENTS.md Paths
 
