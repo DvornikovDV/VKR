@@ -64,7 +64,7 @@ func ValidateModbusTCPDefinition(definition Definition) error {
 	if _, err := parseModbusTCPConnection(definition.Connection); err != nil {
 		return err
 	}
-	if _, _, err := parseModbusMappings(definition.Devices); err != nil {
+	if _, _, err := parseModbusMappings(definition.Connection, definition.Devices); err != nil {
 		return err
 	}
 	return nil
