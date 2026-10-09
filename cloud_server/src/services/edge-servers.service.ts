@@ -649,7 +649,7 @@ async function deriveTelemetryCatalog(edgeId: string): Promise<EdgeCatalogTeleme
             $match: {
                 'metadata.edgeId': edgeId,
                 'metadata.deviceId': { $type: 'string', $regex: /^[A-Za-z0-9._-]+$/ },
-                metric: { $type: 'string', $regex: /^[A-Za-z0-9._:/%-]+$/ },
+                'metadata.metric': { $type: 'string', $regex: /^[A-Za-z0-9._:/%-]+$/ },
             },
         },
         { $sort: { timestamp: -1 } },
@@ -657,7 +657,7 @@ async function deriveTelemetryCatalog(edgeId: string): Promise<EdgeCatalogTeleme
             $group: {
                 _id: {
                     deviceId: '$metadata.deviceId',
-                    metric: '$metric',
+                    metric: '$metadata.metric',
                 },
                 latestKind: { $first: '$rollup.kind' },
             },

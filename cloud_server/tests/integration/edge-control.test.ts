@@ -72,7 +72,7 @@ describe('POST /api/edge-servers/:edgeId/polling-control', () => {
             credentialSecret,
         });
 
-        const commandPromise = new Promise<{ enabled: boolean }>((resolve, reject) => {
+        const commandPromise = new Promise<{ action: string }>((resolve, reject) => {
             const timer = setTimeout(() => reject(new Error('timeout waiting for polling_control')), 3000);
             edgeSocket.once('polling_control', (payload) => {
                 clearTimeout(timer);
@@ -93,7 +93,7 @@ describe('POST /api/edge-servers/:edgeId/polling-control', () => {
         expect(dbEdge?.pollingEnabled).toBe(false);
 
         const received = await commandPromise;
-        expect(received.enabled).toBe(false);
+        expect(received.action).toBe('stop');
 
         const dashboardSocket = await connectDashboardSocket(socketBaseUrl, activeSockets, userToken, edgeId);
         

@@ -102,20 +102,17 @@ describe('telemetry history HTTP route', () => {
         await Telemetry.insertMany([
             {
                 timestamp: firstTimestamp,
-                metadata: { edgeId, deviceId: 'pump-1' },
-                metric: 'temperature',
+                metadata: { edgeId, deviceId: 'pump-1', metric: 'temperature' },
                 rollup: numericRollup({ min: 10, max: 20, sum: 60, count: 3, avg: 20, last: 20 }),
             },
             {
                 timestamp: secondTimestamp,
-                metadata: { edgeId, deviceId: 'pump-1' },
-                metric: 'temperature',
+                metadata: { edgeId, deviceId: 'pump-1', metric: 'temperature' },
                 rollup: numericRollup({ min: 30, max: 40, sum: 40, count: 1, avg: 40, last: 40 }),
             },
             {
                 timestamp: secondTimestamp,
-                metadata: { edgeId, deviceId: 'pump-1' },
-                metric: 'running',
+                metadata: { edgeId, deviceId: 'pump-1', metric: 'running' },
                 rollup: {
                     kind: 'boolean',
                     trueCount: 1,
@@ -126,8 +123,7 @@ describe('telemetry history HTTP route', () => {
             },
             {
                 timestamp: secondTimestamp,
-                metadata: { edgeId, deviceId: 'pump-2' },
-                metric: 'temperature',
+                metadata: { edgeId, deviceId: 'pump-2', metric: 'temperature' },
                 rollup: numericRollup({ min: 99, max: 99, sum: 99, count: 1, avg: 99, last: 99 }),
             },
         ]);
@@ -309,8 +305,7 @@ describe('telemetry history HTTP route', () => {
 
         await Telemetry.create({
             timestamp: hoursAgo(1),
-            metadata: { edgeId, deviceId: 'pump-1' },
-            metric: 'temperature',
+            metadata: { edgeId, deviceId: 'pump-1', metric: 'temperature' },
             rollup: numericRollup({ min: 10, max: 10, sum: 10, count: 1, avg: 10, last: 10 }),
         });
 

@@ -177,20 +177,17 @@ describe('T088 - Edge catalog identity and lifecycle access', () => {
         await Telemetry.collection.insertMany([
             {
                 timestamp: new Date('2026-03-29T01:00:00.000Z'),
-                metadata: { edgeId, sourceId: 'plc-a', deviceId: 'pump-1' },
-                metric: 'pressure',
+                metadata: { edgeId, sourceId: 'plc-a', deviceId: 'pump-1', metric: 'pressure' },
                 rollup: numericRollup(22),
             },
             {
                 timestamp: new Date('2026-03-29T01:00:01.000Z'),
-                metadata: { edgeId, sourceId: 'plc-b', deviceId: 'pump-1' },
-                metric: 'pressure',
+                metadata: { edgeId, sourceId: 'plc-b', deviceId: 'pump-1', metric: 'pressure' },
                 rollup: numericRollup(23),
             },
             {
                 timestamp: new Date('2026-03-29T01:00:02.000Z'),
-                metadata: { edgeId, sourceId: 'plc-c', deviceId: 'valve-1' },
-                metric: 'open',
+                metadata: { edgeId, sourceId: 'plc-c', deviceId: 'valve-1', metric: 'open' },
                 rollup: {
                     kind: 'boolean',
                     trueCount: 1,
@@ -237,8 +234,7 @@ describe('T088 - Edge catalog identity and lifecycle access', () => {
         await Telemetry.insertMany([
             {
                 timestamp: new Date(),
-                metadata: { edgeId, deviceId: 'pump-1' },
-                metric: 'temperature',
+                metadata: { edgeId, deviceId: 'pump-1', metric: 'temperature' },
                 rollup: numericRollup(22),
             },
         ]);
