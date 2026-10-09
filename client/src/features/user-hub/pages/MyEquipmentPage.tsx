@@ -7,7 +7,7 @@ import {
   getEdgeLifecycleBadgeClass,
   getEdgeLifecycleDisplayLabel,
 } from '@/shared/edgePresentation'
-import { useEdgeStatus } from '@/shared/hooks/useEdgeStatus'
+import { useObjectStatus } from '@/shared/hooks/useObjectStatus'
 import { getErrorDisplayMessage } from '@/shared/api/errorMessages'
 
 function toErrorMessage(error: unknown, fallback: string): string {
@@ -51,7 +51,7 @@ export function MyEquipmentPage() {
     error: statusError,
     getSnapshot,
     refresh: refreshEdgeStatus,
-  } = useEdgeStatus({ edgeIds, scope: 'trusted' })
+  } = useObjectStatus({ edgeIds, scope: 'trusted' })
 
   const loadAssignedEdges = useCallback(async () => {
     setError(null)

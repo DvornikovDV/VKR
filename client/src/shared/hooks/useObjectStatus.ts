@@ -1,51 +1,51 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useTelemetryStore } from '@/shared/store/useTelemetryStore'
 import {
-  loadCanonicalEdgeStatusRestSnapshots,
-  type EdgeStatusScope,
-} from '@/shared/hooks/edgeStatusRest'
+  loadCanonicalObjectStatusRestSnapshots,
+  type ObjectStatusScope,
+} from '@/shared/hooks/objectStatusRest'
 import { getMappedApiErrorMessage } from '@/shared/api/errorMessages'
 
-interface UseEdgeStatusOptions {
+interface UseObjectStatusOptions {
   edgeIds?: string[]
   fallbackPollMs?: number
-  scope?: EdgeStatusScope
+  scope?: ObjectStatusScope
 }
 
-export interface EdgeStatusSnapshot {
+export interface ObjectStatusSnapshot {
   online: boolean | null
   lastSeenAt: string | null
   pollingEnabled?: boolean
 }
 
-interface UseEdgeStatusResult {
+interface UseObjectStatusResult {
   edgeStatusById: Record<string, boolean>
-  edgeSnapshotById: Record<string, EdgeStatusSnapshot>
+  edgeSnapshotById: Record<string, ObjectStatusSnapshot>
   loading: boolean
   error: string | null
   isOnline: (edgeId: string) => boolean
-  getSnapshot: (edgeId: string) => EdgeStatusSnapshot
+  getSnapshot: (edgeId: string) => ObjectStatusSnapshot
   refresh: () => Promise<void>
 }
 
-const UNKNOWN_SNAPSHOT: EdgeStatusSnapshot = {
+const UNKNOWN_SNAPSHOT: ObjectStatusSnapshot = {
   online: null,
   lastSeenAt: null,
 }
 
-export function useEdgeStatus(options: UseEdgeStatusOptions = {}): UseEdgeStatusResult {
+export function useObjectStatus(options: UseObjectStatusOptions = {}): UseObjectStatusResult {
   const { edgeIds, fallbackPollMs = 5000, scope = 'auto' } = options
   const wsEdgeStatusById = useTelemetryStore((state) => state.edgeStatusById)
   const wsEdgePollingStatusById = useTelemetryStore((state) => state.edgePollingStatusById)
   const wsConnected = useTelemetryStore((state) => state.isConnected)
   const edgeIdsKey = edgeIds?.join('|') ?? ''
 
-  const [restEdgeSnapshotById, setRestEdgeSnapshotById] = useState<Record<string, EdgeStatusSnapshot>>({})
+  const [restEdgeSnapshotById, setRestEdgeSnapshotById] = useState<Record<string, ObjectStatusSnapshot>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
-  const fetchRestSnapshots = useCallback(async (): Promise<Record<string, EdgeStatusSnapshot>> => {
-    return loadCanonicalEdgeStatusRestSnapshots({ edgeIds, scope })
+  const fetchRestSnapshots = useCallback(async (): Promise<Record<string, ObjectStatusSnapshot>> => {
+    return loadCanonicalObjectStatusRestSnapshots({ edgeIds, scope })
   }, [edgeIdsKey, scope])
 
   const refresh = useCallback(async () => {
@@ -88,7 +88,7 @@ export function useEdgeStatus(options: UseEdgeStatusOptions = {}): UseEdgeStatus
   }, [fallbackPollMs, refresh, wsConnected])
 
   const edgeSnapshotById = useMemo(() => {
-    const merged: Record<string, EdgeStatusSnapshot> = {}
+    const merged: Record<string, ObjectStatusSnapshot> = {}
 
     for (const [edgeId, snapshot] of Object.entries(restEdgeSnapshotById)) {
       merged[edgeId] = {
@@ -111,7 +111,7 @@ export function useEdgeStatus(options: UseEdgeStatusOptions = {}): UseEdgeStatus
       return merged
     }
 
-    const filtered: Record<string, EdgeStatusSnapshot> = {}
+    const filtered: Record<string, ObjectStatusSnapshot> = {}
     for (const edgeId of edgeIds) {
       filtered[edgeId] = merged[edgeId] ?? UNKNOWN_SNAPSHOT
     }
@@ -128,7 +128,7 @@ export function useEdgeStatus(options: UseEdgeStatusOptions = {}): UseEdgeStatus
   }, [edgeSnapshotById])
 
   const getSnapshot = useCallback(
-    (edgeId: string): EdgeStatusSnapshot => edgeSnapshotById[edgeId] ?? UNKNOWN_SNAPSHOT,
+    (edgeId: string): ObjectStatusSnapshot => edgeSnapshotById[edgeId] ?? UNKNOWN_SNAPSHOT,
     [edgeSnapshotById],
   )
 

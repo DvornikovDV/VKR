@@ -3,9 +3,9 @@ import {
   getEdgeServerPingSnapshot,
 } from '@/shared/api/edgeServers'
 
-export type EdgeStatusScope = 'auto' | 'admin' | 'trusted'
+export type ObjectStatusScope = 'auto' | 'admin' | 'trusted'
 
-export interface EdgeStatusRestSnapshot {
+export interface ObjectStatusRestSnapshot {
   online: boolean
   lastSeenAt: string | null
   pollingEnabled?: boolean
@@ -17,7 +17,7 @@ function toSnapshot(value: {
     lastSeenAt: string | null
   }
   pollingEnabled?: boolean
-}): EdgeStatusRestSnapshot {
+}): ObjectStatusRestSnapshot {
   return {
     online: value.availability.online,
     lastSeenAt: value.availability.lastSeenAt,
@@ -25,7 +25,7 @@ function toSnapshot(value: {
   }
 }
 
-async function loadAdminPingSnapshots(edgeIds: string[] | undefined): Promise<Record<string, EdgeStatusRestSnapshot>> {
+async function loadAdminPingSnapshots(edgeIds: string[] | undefined): Promise<Record<string, ObjectStatusRestSnapshot>> {
   if (!edgeIds || edgeIds.length === 0) {
     return {}
   }
@@ -39,15 +39,15 @@ async function loadAdminPingSnapshots(edgeIds: string[] | undefined): Promise<Re
   )
 }
 
-async function loadAssignedEdgeSnapshots(): Promise<Record<string, EdgeStatusRestSnapshot>> {
+async function loadAssignedObjectSnapshots(): Promise<Record<string, ObjectStatusRestSnapshot>> {
   const rows = await getAssignedEdgeServers()
   return Object.fromEntries(rows.map((row) => [row._id, toSnapshot(row)]))
 }
 
-export async function loadCanonicalEdgeStatusRestSnapshots(options: {
+export async function loadCanonicalObjectStatusRestSnapshots(options: {
   edgeIds?: string[]
-  scope: EdgeStatusScope
-}): Promise<Record<string, EdgeStatusRestSnapshot>> {
+  scope: ObjectStatusScope
+}): Promise<Record<string, ObjectStatusRestSnapshot>> {
   const { edgeIds, scope } = options
 
   if (scope === 'admin') {
@@ -55,16 +55,16 @@ export async function loadCanonicalEdgeStatusRestSnapshots(options: {
   }
 
   if (scope === 'trusted') {
-    return loadAssignedEdgeSnapshots()
+    return loadAssignedObjectSnapshots()
   }
 
   if (!edgeIds || edgeIds.length === 0) {
-    return loadAssignedEdgeSnapshots()
+    return loadAssignedObjectSnapshots()
   }
 
   try {
     return await loadAdminPingSnapshots(edgeIds)
   } catch {
-    return loadAssignedEdgeSnapshots()
+    return loadAssignedObjectSnapshots()
   }
 }

@@ -13,7 +13,7 @@ export type UploadState =
   | { status: 'success'; revision: number }
   | { status: 'error'; message: string; errorMetadata?: Record<string, unknown> | null }
 
-export function useEdgeConfigUpload(edgeId: string) {
+export function useObjectConfigUpload(edgeId: string) {
   const [state, setState] = useState<UploadState>({ status: 'idle' })
   const abortControllerRef = useRef<AbortController | null>(null)
 

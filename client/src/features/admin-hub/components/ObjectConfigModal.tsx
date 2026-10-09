@@ -2,7 +2,7 @@ import React, { useState, useEffect } from 'react'
 import { useEdgeConfigUpload } from '../hooks/useEdgeConfigUpload'
 import { getEdgeActiveConfiguration } from '@/shared/api/edgeServers'
 
-interface EdgeConfigModalProps {
+interface ObjectConfigModalProps {
   edgeId: string
   edgeName: string
   isOpen: boolean
@@ -48,12 +48,12 @@ sources:
               byteOrder: CDAB
               scale: 0.1`;
 
-export function EdgeConfigModal({
+export function ObjectConfigModal({
   edgeId,
   edgeName,
   isOpen,
   onClose,
-}: EdgeConfigModalProps) {
+}: ObjectConfigModalProps) {
   const [yamlContent, setYamlContent] = useState(() => getDefaultTemplate())
   const [isFetchingConfig, setIsFetchingConfig] = useState(false)
   const { state: uploadState, submit: onSubmit, reset: onReset } = useEdgeConfigUpload(edgeId)

@@ -136,7 +136,7 @@ export function OverviewPage() {
 
         <div className="mt-4 grid gap-2 sm:grid-cols-2">
           <Link
-            to="/admin/edge"
+            to="/admin/objects"
             className="rounded-md border border-[var(--color-surface-border)] px-3 py-2 text-sm text-white transition-colors hover:bg-[var(--color-surface-200)]"
           >
             Управлять объектами
@@ -155,7 +155,7 @@ export function OverviewPage() {
             Создать мнемосхему
           </button>
           <Link
-            to="/admin/edge"
+            to="/admin/objects"
             className="rounded-md border border-[var(--color-surface-border)] px-3 py-2 text-sm text-white transition-colors hover:bg-[var(--color-surface-200)]"
           >
             Зарегистрировать объект

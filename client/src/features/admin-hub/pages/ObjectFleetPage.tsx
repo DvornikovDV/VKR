@@ -12,13 +12,13 @@ import {
   type EdgeServerUserRef,
 } from '@/shared/api/edgeServers'
 import { getUsers, type UserRow } from '@/shared/api/users'
-import { useEdgeStatus } from '@/shared/hooks/useEdgeStatus'
+import { useObjectStatus } from '@/shared/hooks/useObjectStatus'
 import {
   getEdgeAvailabilityDisplayLabel,
   getEdgeLifecycleDisplayLabel,
 } from '@/shared/edgePresentation'
 import { getErrorDisplayMessage } from '@/shared/api/errorMessages'
-import { EdgeConfigModal } from '../components/EdgeConfigModal'
+import { ObjectConfigModal } from '../components/ObjectConfigModal'
 
 interface RegisterFormState {
   name: string
@@ -98,7 +98,7 @@ function credentialActionPendingLabel(action: CredentialAction): string {
   }
 }
 
-export function EdgeFleetPage() {
+export function ObjectFleetPage() {
   const [edgeServers, setEdgeServers] = useState<CanonicalAdminEdgeServer[]>([])
   const [users, setUsers] = useState<UserRow[]>([])
   const [isLoading, setIsLoading] = useState(true)
@@ -132,7 +132,7 @@ export function EdgeFleetPage() {
   )
 
   const edgeIds = useMemo(() => edgeServers.map((edge) => edge._id), [edgeServers])
-  const { getSnapshot, refresh: refreshEdgeStatus } = useEdgeStatus({ edgeIds, scope: 'admin' })
+  const { getSnapshot, refresh: refreshEdgeStatus } = useObjectStatus({ edgeIds, scope: 'admin' })
   const assignableUsers = useMemo(
     () => users.filter((user) => user.role === 'USER' && !user.isBanned && !user.isDeleted),
     [users],
@@ -698,7 +698,7 @@ export function EdgeFleetPage() {
       )}
 
       {configuredEdgeId && configuredEdge && (
-        <EdgeConfigModal
+        <ObjectConfigModal
           edgeId={configuredEdgeId}
           edgeName={configuredEdge.name}
           isOpen={true}

@@ -9,9 +9,9 @@ const DiagramGalleryPage = lazy(async () => {
   return { default: module.DiagramGalleryPage }
 })
 
-const EdgeFleetPage = lazy(async () => {
-  const module = await import('@/features/admin-hub/pages/EdgeFleetPage')
-  return { default: module.EdgeFleetPage }
+const ObjectFleetPage = lazy(async () => {
+  const module = await import('@/features/admin-hub/pages/ObjectFleetPage')
+  return { default: module.ObjectFleetPage }
 })
 
 const OverviewPage = lazy(async () => {
@@ -58,8 +58,8 @@ export const adminHubRouteChildren: RouteObject[] = [
         element: renderLazyRoute(OverviewPage, 'Загрузка обзора...'),
       },
       {
-        path: 'edge',
-        element: renderLazyRoute(EdgeFleetPage, 'Загрузка объектов...'),
+        path: 'objects',
+        element: renderLazyRoute(ObjectFleetPage, 'Загрузка объектов...'),
       },
       {
         path: 'users',
