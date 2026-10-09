@@ -1,6 +1,6 @@
 import { renderHook, act } from '@testing-library/react'
 import { vi, describe, it, expect, beforeEach } from 'vitest'
-import { useEdgeConfigUpload } from '@/features/admin-hub/hooks/useEdgeConfigUpload'
+import { useObjectConfigUpload } from '@/features/admin-hub/hooks/useObjectConfigUpload'
 import { submitEdgeConfiguration, getEdgeConfigurationOperation } from '@/shared/api/edgeServers'
 import { createApiError } from '@/shared/api/client'
 
@@ -9,7 +9,7 @@ vi.mock('@/shared/api/edgeServers', () => ({
   getEdgeConfigurationOperation: vi.fn(),
 }))
 
-describe('useEdgeConfigUpload', () => {
+describe('useObjectConfigUpload', () => {
   beforeEach(() => {
     vi.clearAllMocks()
     vi.useFakeTimers()
@@ -27,7 +27,7 @@ describe('useEdgeConfigUpload', () => {
       status: 'applied',
     })
 
-    const { result } = renderHook(() => useEdgeConfigUpload('edge1'))
+    const { result } = renderHook(() => useObjectConfigUpload('edge1'))
 
     expect(result.current.state.status).toBe('idle')
 
@@ -66,7 +66,7 @@ describe('useEdgeConfigUpload', () => {
         status: 'applied',
       })
 
-    const { result } = renderHook(() => useEdgeConfigUpload('edge1'))
+    const { result } = renderHook(() => useObjectConfigUpload('edge1'))
 
     await act(async () => {
       const promise = result.current.submit('test: true')
@@ -101,7 +101,7 @@ describe('useEdgeConfigUpload', () => {
       createApiError(400, 'HTTP 400', { errorMetadata })
     )
 
-    const { result } = renderHook(() => useEdgeConfigUpload('edge1'))
+    const { result } = renderHook(() => useObjectConfigUpload('edge1'))
 
     await act(async () => {
       await result.current.submit('test: true')

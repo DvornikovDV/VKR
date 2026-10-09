@@ -102,6 +102,6 @@ vi.mock('react-konva', () => ({
 // ── MSW ───────────────────────────────────────────────────────────────────
 // Start MSW service worker before all tests, reset handlers between tests,
 // stop after all tests complete.
-beforeAll(() => server.listen({ onUnhandledRequest: 'warn' }))
+beforeAll(() => server.listen({ onUnhandledRequest: 'error' }))
 afterEach(() => server.resetHandlers())
 afterAll(() => server.close())

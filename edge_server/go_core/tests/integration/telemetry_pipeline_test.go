@@ -321,6 +321,38 @@ func (c *integrationModbusClient) ReadRegister(address uint16, registerType modb
 	return value, nil
 }
 
+func (c *integrationModbusClient) ReadBytes(address uint16, quantity uint16, registerType modbus.RegType) ([]byte, error) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	c.calls = append(c.calls, integrationModbusReadCall{address: address, registerType: registerType})
+	if err := c.errors[address]; err != nil {
+		return nil, err
+	}
+	
+	regs := quantity / 2
+	result := make([]byte, quantity)
+	for i := uint16(0); i < regs; i++ {
+		value, ok := c.values[integrationModbusReadKey{address: address + i, registerType: registerType}]
+		if !ok {
+			return nil, fmt.Errorf("register %d not configured", address+i)
+		}
+		result[i*2] = byte(value >> 8)
+		result[i*2+1] = byte(value)
+	}
+	return result, nil
+}
+
+func (c *integrationModbusClient) WriteBytes(address uint16, values []byte) error {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+
+	if err := c.errors[address]; err != nil {
+		return err
+	}
+	return nil
+}
+
 func (c *integrationModbusClient) WriteRegister(address uint16, value uint16) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()

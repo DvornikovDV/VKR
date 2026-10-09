@@ -1,5 +1,5 @@
 import React, { useState, useEffect } from 'react'
-import { useEdgeConfigUpload } from '../hooks/useEdgeConfigUpload'
+import { useObjectConfigUpload } from '../hooks/useObjectConfigUpload'
 import { getEdgeActiveConfiguration } from '@/shared/api/edgeServers'
 
 interface ObjectConfigModalProps {
@@ -56,7 +56,7 @@ export function ObjectConfigModal({
 }: ObjectConfigModalProps) {
   const [yamlContent, setYamlContent] = useState(() => getDefaultTemplate())
   const [isFetchingConfig, setIsFetchingConfig] = useState(false)
-  const { state: uploadState, submit: onSubmit, reset: onReset } = useEdgeConfigUpload(edgeId)
+  const { state: uploadState, submit: onSubmit, reset: onReset } = useObjectConfigUpload(edgeId)
 
   useEffect(() => {
     let mounted = true

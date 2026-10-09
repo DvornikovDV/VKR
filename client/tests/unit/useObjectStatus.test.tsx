@@ -1,6 +1,6 @@
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { renderHook, waitFor } from '@testing-library/react'
-import { useEdgeStatus } from '@/shared/hooks/useEdgeStatus'
+import { useObjectStatus } from '@/shared/hooks/useObjectStatus'
 import { useTelemetryStore } from '@/shared/store/useTelemetryStore'
 
 const { getEdgeServerPingSnapshotMock, getAssignedEdgeServersMock } = vi.hoisted(() => ({
@@ -13,7 +13,7 @@ vi.mock('@/shared/api/edgeServers', () => ({
   getEdgeServerPingSnapshot: getEdgeServerPingSnapshotMock,
 }))
 
-describe('useEdgeStatus normalization (T034)', () => {
+describe('useObjectStatus normalization (T034)', () => {
   beforeEach(() => {
     getEdgeServerPingSnapshotMock.mockReset()
     getAssignedEdgeServersMock.mockReset()
@@ -39,7 +39,7 @@ describe('useEdgeStatus normalization (T034)', () => {
       },
     ])
 
-    const { result } = renderHook(() => useEdgeStatus({ edgeIds: ['edge-1'] }))
+    const { result } = renderHook(() => useObjectStatus({ edgeIds: ['edge-1'] }))
 
     await waitFor(() => {
       expect(result.current.loading).toBe(false)
@@ -64,7 +64,7 @@ describe('useEdgeStatus normalization (T034)', () => {
       edgeStatusById: { 'edge-2': false },
     })
 
-    const { result } = renderHook(() => useEdgeStatus({ edgeIds: ['edge-2'] }))
+    const { result } = renderHook(() => useObjectStatus({ edgeIds: ['edge-2'] }))
 
     await waitFor(() => {
       expect(result.current.loading).toBe(false)
@@ -88,7 +88,7 @@ describe('useEdgeStatus normalization (T034)', () => {
     ])
 
     const { result } = renderHook(() =>
-      useEdgeStatus({ edgeIds: ['edge-3'], scope: 'trusted' }),
+      useObjectStatus({ edgeIds: ['edge-3'], scope: 'trusted' }),
     )
 
     await waitFor(() => {
@@ -118,7 +118,7 @@ describe('useEdgeStatus normalization (T034)', () => {
     })
 
     const { result } = renderHook(() =>
-      useEdgeStatus({ edgeIds: ['edge-1', 'edge-2'], scope: 'admin' }),
+      useObjectStatus({ edgeIds: ['edge-1', 'edge-2'], scope: 'admin' }),
     )
 
     await waitFor(() => {
@@ -142,7 +142,7 @@ describe('useEdgeStatus normalization (T034)', () => {
     getEdgeServerPingSnapshotMock.mockRejectedValueOnce(new Error('admin down'))
     getAssignedEdgeServersMock.mockRejectedValueOnce(new Error('trusted down'))
 
-    const { result } = renderHook(() => useEdgeStatus({ edgeIds: ['edge-unknown'] }))
+    const { result } = renderHook(() => useObjectStatus({ edgeIds: ['edge-unknown'] }))
 
     await waitFor(() => {
       expect(result.current.loading).toBe(false)

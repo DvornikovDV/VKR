@@ -401,7 +401,7 @@ describe('Admin Hub routes and pages (canonical edge contract)', () => {
     )
 
     const user = userEvent.setup()
-    renderAdminRoute('/admin/edge')
+    renderAdminRoute('/admin/objects')
 
     expect(await screen.findByRole('heading', { name: 'Объекты' })).toBeInTheDocument()
 
@@ -528,7 +528,7 @@ describe('Admin Hub routes and pages (canonical edge contract)', () => {
     )
 
     const user = userEvent.setup()
-    renderAdminRoute('/admin/edge')
+    renderAdminRoute('/admin/objects')
 
     expect(await screen.findByRole('heading', { name: 'Объекты' })).toBeInTheDocument()
     expect(screen.queryByRole('button', { name: 'Reset onboarding' })).not.toBeInTheDocument()
@@ -628,7 +628,7 @@ describe('Admin Hub routes and pages (canonical edge contract)', () => {
     )
 
     const user = userEvent.setup()
-    renderAdminRoute('/admin/edge')
+    renderAdminRoute('/admin/objects')
 
     expect(await screen.findByRole('heading', { name: 'Объекты' })).toBeInTheDocument()
 
@@ -915,7 +915,7 @@ describe('Admin Hub routes and pages (canonical edge contract)', () => {
     )
 
     const user = userEvent.setup()
-    renderAdminRoute('/admin/edge')
+    renderAdminRoute('/admin/objects')
 
     expect(await screen.findByRole('heading', { name: 'Объекты' })).toBeInTheDocument()
 

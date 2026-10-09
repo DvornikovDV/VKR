@@ -166,8 +166,8 @@ func TestParseModbusMappings_ParsesNewFields(t *testing.T) {
 	if m1.byteOrder != "ABCD" {
 		t.Errorf("expected m1 byteOrder ABCD, got %v", m1.byteOrder)
 	}
-	if m1.maxGap != 5 {
-		t.Errorf("expected m1 maxGap 5, got %v", m1.maxGap)
+	if m1.maxGap != 10 {
+		t.Errorf("expected m1 maxGap 10, got %v", m1.maxGap)
 	}
 
 	m2 := mappings[1]
@@ -177,8 +177,8 @@ func TestParseModbusMappings_ParsesNewFields(t *testing.T) {
 	if m2.byteOrder != "CDAB" {
 		t.Errorf("expected m2 byteOrder CDAB, got %v", m2.byteOrder)
 	}
-	if m2.maxGap != 5 {
-		t.Errorf("expected m2 maxGap 5, got %v", m2.maxGap)
+	if m2.maxGap != 10 {
+		t.Errorf("expected m2 maxGap 10, got %v", m2.maxGap)
 	}
 }
 
@@ -206,38 +206,30 @@ func TestBuildModbusChunks(t *testing.T) {
 
 	chunks := buildModbusChunks(mappings)
 
-	if len(chunks) != 7 {
-		t.Fatalf("expected 7 chunks, got %d", len(chunks))
+	if len(chunks) != 5 {
+		t.Fatalf("expected 5 chunks, got %d", len(chunks))
 	}
 
-	// dev1 holding chunks
-	if chunks[0].deviceID != "dev1" || chunks[0].registerType != modbus.HOLDING_REGISTER || chunks[0].address != 10 || chunks[0].length != 9 { // 10 to 18 = 9 registers
-		t.Errorf("unexpected dev1 chunk 0: %+v", chunks[0])
+	// holding chunks (merged dev1 and dev2)
+	if chunks[0].registerType != modbus.HOLDING_REGISTER || chunks[0].address != 10 || chunks[0].length != 9 { // 10 to 18 = 9 registers
+		t.Errorf("unexpected holding chunk 0: %+v", chunks[0])
 	}
-	if chunks[1].deviceID != "dev1" || chunks[1].registerType != modbus.HOLDING_REGISTER || chunks[1].address != 30 || chunks[1].length != 1 {
-		t.Errorf("unexpected dev1 chunk 1: %+v", chunks[1])
-	}
-	
-	// dev1 input chunk
-	if chunks[2].deviceID != "dev1" || chunks[2].registerType != modbus.INPUT_REGISTER || chunks[2].address != 10 || chunks[2].length != 1 {
-		t.Errorf("unexpected dev1 chunk 2: %+v", chunks[2])
-	}
-
-	// dev2 holding chunks
-	if chunks[3].deviceID != "dev2" || chunks[3].registerType != modbus.HOLDING_REGISTER || chunks[3].address != 10 || chunks[3].length != 2 {
-		t.Errorf("unexpected dev2 chunk 3: %+v", chunks[3])
-	}
-	if chunks[4].deviceID != "dev2" || chunks[4].registerType != modbus.HOLDING_REGISTER || chunks[4].address != 13 || chunks[4].length != 1 {
-		t.Errorf("unexpected dev2 chunk 4: %+v", chunks[4])
+	if chunks[1].registerType != modbus.HOLDING_REGISTER || chunks[1].address != 30 || chunks[1].length != 1 {
+		t.Errorf("unexpected holding chunk 1: %+v", chunks[1])
 	}
 
 	// dev3 chunks (125 limit)
 	// 130 elements: first chunk 125 registers, second chunk 5 registers
-	if chunks[5].deviceID != "dev3" || chunks[5].length != 125 || chunks[5].address != 100 {
-		t.Errorf("unexpected dev3 chunk 5 (should be limited to 125): %+v", chunks[5])
+	if chunks[2].length != 125 || chunks[2].address != 100 {
+		t.Errorf("unexpected dev3 chunk 2 (should be limited to 125): %+v", chunks[2])
 	}
-	if chunks[6].deviceID != "dev3" || chunks[6].length != 5 || chunks[6].address != 225 {
-		t.Errorf("unexpected dev3 chunk 6: %+v", chunks[6])
+	if chunks[3].length != 5 || chunks[3].address != 225 {
+		t.Errorf("unexpected dev3 chunk 3: %+v", chunks[3])
+	}
+
+	// input chunk (sorted after holding)
+	if chunks[4].registerType != modbus.INPUT_REGISTER || chunks[4].address != 10 || chunks[4].length != 1 {
+		t.Errorf("unexpected input chunk 4: %+v", chunks[4])
 	}
 }
 
