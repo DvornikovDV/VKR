@@ -127,12 +127,43 @@ export class WidgetManager {
     this.layer = layer;
     this.imageManager = imageManager;
     this.canvasManager = canvasManager;
+    this.widgetsGroup = this.getWidgetsContainer();
     this.widgets = [];
     this.nextWidgetId = 1;
     this.onWidgetCreated = null;
     this.onWidgetDeleted = null;
     this.onWidgetSelected = null; // Callback выбора виджета
     this.onWidgetDragEnd = null; // Callback окончания перемещения
+    this.onWidgetOrderChanged = null; // Callback изменения Z-порядка виджетов
+  }
+
+  getWidgetsContainer() {
+    if (this.canvasManager && typeof this.canvasManager.getWidgetsGroup === 'function') {
+      const group = this.canvasManager.getWidgetsGroup();
+      if (group) {
+        return group;
+      }
+    }
+    if (this.widgetsGroup) {
+      return this.widgetsGroup;
+    }
+    if (this.layer && typeof this.layer.getWidgetsGroup === 'function') {
+      const group = this.layer.getWidgetsGroup();
+      if (group) {
+        return group;
+      }
+    }
+    return this.layer;
+  }
+
+  batchDraw() {
+    if (this.layer && typeof this.layer.batchDraw === 'function') {
+      this.layer.batchDraw();
+    } else if (this.widgetsGroup && typeof this.widgetsGroup.getLayer === 'function') {
+      this.widgetsGroup.getLayer()?.batchDraw?.();
+    } else if (this.canvasManager && typeof this.canvasManager.getLayer === 'function') {
+      this.canvasManager.getLayer()?.batchDraw?.();
+    }
   }
 
   syncNextWidgetId() {
@@ -181,7 +212,7 @@ export class WidgetManager {
       return null;
     }
 
-    widget.render(this.layer);
+    widget.render(this.getWidgetsContainer());
     this.attachDragHandlers(widget);
     this.widgets.push(widget);
 
@@ -210,6 +241,66 @@ export class WidgetManager {
     if (this.onWidgetDeleted) {
       this.onWidgetDeleted(widget);
     }
+    return true;
+  }
+
+  /** Перемещение виджета на передний план (наверх контейнера widgetsGroup и в конец массива widgets).
+   * Вход: widgetId (String).
+   * Выход: Статус выполнения (Boolean). */
+  bringToFront(widgetId) {
+    if (!widgetId || typeof widgetId !== 'string') {
+      return false;
+    }
+
+    const index = this.widgets.findIndex(w => w.id === widgetId);
+    if (index === -1) {
+      return false;
+    }
+
+    const widget = this.widgets[index];
+    if (widget.konvaGroup && typeof widget.konvaGroup.moveToTop === 'function') {
+      widget.konvaGroup.moveToTop();
+    }
+
+    this.widgets.splice(index, 1);
+    this.widgets.push(widget);
+
+    this.batchDraw();
+
+    if (typeof this.onWidgetOrderChanged === 'function') {
+      this.onWidgetOrderChanged(widget);
+    }
+
+    return true;
+  }
+
+  /** Перемещение виджета на задний план (вниз контейнера widgetsGroup и в начало массива widgets).
+   * Вход: widgetId (String).
+   * Выход: Статус выполнения (Boolean). */
+  sendToBack(widgetId) {
+    if (!widgetId || typeof widgetId !== 'string') {
+      return false;
+    }
+
+    const index = this.widgets.findIndex(w => w.id === widgetId);
+    if (index === -1) {
+      return false;
+    }
+
+    const widget = this.widgets[index];
+    if (widget.konvaGroup && typeof widget.konvaGroup.moveToBottom === 'function') {
+      widget.konvaGroup.moveToBottom();
+    }
+
+    this.widgets.splice(index, 1);
+    this.widgets.unshift(widget);
+
+    this.batchDraw();
+
+    if (typeof this.onWidgetOrderChanged === 'function') {
+      this.onWidgetOrderChanged(widget);
+    }
+
     return true;
   }
 
@@ -325,7 +416,7 @@ export class WidgetManager {
     widget.relativeX = (bounded.x - imgX) / imgWidth;
     widget.relativeY = (bounded.y - imgY) / imgHeight;
 
-    widget.render(this.layer);
+    widget.render(this.getWidgetsContainer());
     this.reattachDragHandlers(widget);
     this.layer.batchDraw();
 
@@ -592,7 +683,7 @@ export class WidgetManager {
           }
         }
 
-        widget.render(this.layer);
+        widget.render(this.getWidgetsContainer());
         this.attachDragHandlers(widget);
         this.widgets.push(widget);
       }
