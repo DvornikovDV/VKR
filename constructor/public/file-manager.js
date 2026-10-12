@@ -107,10 +107,15 @@ class FileManager {
             await new Promise((resolve) => {
                 const imgObj = new Image();
                 let isResolved = false;
+                let timer = null;
 
                 const finish = () => {
                     if (!isResolved) {
                         isResolved = true;
+                        if (timer) {
+                            clearTimeout(timer);
+                            timer = null;
+                        }
                         resolve();
                     }
                 };
@@ -130,7 +135,10 @@ class FileManager {
                     konvaImg._cp_points = [];
                     konvaImg.setAttr('imageId', imgData.imageId);
 
-                    layer.add(konvaImg);
+                    const targetContainer = (this.canvasManager && typeof this.canvasManager.getImagesGroup === 'function'
+                        ? this.canvasManager.getImagesGroup()
+                        : null) || layer;
+                    targetContainer.add(konvaImg);
                     this.imageManager.attachSelectionFrame(konvaImg);
                     this.imageManager.attachContextMenu(konvaImg);
                     this.imageManager.images.push(konvaImg);
@@ -146,7 +154,7 @@ class FileManager {
                 imgObj.src = imgData.base64;
 
                 // Защита от зависания по таймауту
-                setTimeout(() => {
+                timer = setTimeout(() => {
                     if (!isResolved) {
                         console.warn('Image load timed out:', imgData.imageId);
                         finish();
@@ -467,8 +475,24 @@ class FileManager {
             return;
         }
 
-        this.canvasManager.getLayer().destroyChildren();
-        this.canvasManager.addGrid();
+        const hasContainerGroups = Boolean(
+            this.canvasManager &&
+            typeof this.canvasManager.getWidgetsGroup === 'function' &&
+            this.canvasManager.getWidgetsGroup()
+        );
+
+        if (hasContainerGroups) {
+            this.canvasManager.getImagesGroup()?.destroyChildren?.();
+            this.canvasManager.getConnectionsGroup()?.destroyChildren?.();
+            this.canvasManager.getPointsGroup()?.destroyChildren?.();
+            this.canvasManager.getWidgetsGroup()?.destroyChildren?.();
+            this.canvasManager.getOverlayGroup()?.destroyChildren?.();
+        } else {
+            this.canvasManager.getLayer().destroyChildren();
+        }
+        if (!hasContainerGroups) {
+            this.canvasManager.addGrid();
+        }
         this.imageManager.clear();
         this.connectionPointManager.clear();
         this.connectionManager.clear();
