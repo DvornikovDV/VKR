@@ -37,6 +37,17 @@ function createNumberProperty(label, propName, value, min = '', max = '', step =
     </div>`;
 }
 
+function createImageNumberProperty(label, propName, value, min = '', max = '', step = '') {
+    const minAttr = min !== '' && min !== null && min !== undefined ? `min="${min}"` : '';
+    const maxAttr = max !== '' && max !== null && max !== undefined ? `max="${max}"` : '';
+    const stepAttr = step !== '' && step !== null && step !== undefined ? `step="${step}"` : '';
+    return `
+    <div class="mb-1">
+      <label class="form-label small">${label}</label>
+      <input type="number" class="form-control form-control-sm image-prop-input" data-prop="${propName}" value="${value}" ${minAttr} ${maxAttr} ${stepAttr}>
+    </div>`;
+}
+
 function createTextProperty(label, propName, value, placeholder = '') {
     const placeholderAttr = placeholder ? `placeholder="${placeholder}"` : '';
     return `
@@ -177,6 +188,7 @@ class PropertiesPanel {
         this.bindingsManager = null;
         this.onWidgetUpdated = null; // Callback изменения свойств для UIController
         this.onWidgetPositionOrSizeChange = null; // Callback изменения геометрии для UIController
+        this.onImagePositionOrSizeChange = null; // Callback изменения геометрии изображения для UIController
         this.onBindingsChanged = null; // Callback изменения привязок (телеметрии или команд) для UIController
     }
 
@@ -759,18 +771,100 @@ class PropertiesPanel {
         this.container.innerHTML = '' +
             '<div class="mb-2"><strong>Машина</strong></div>' +
             `<div class="small text-muted">ID: ${id}</div>` +
-            `<div class="small">X: ${x} px</div>` +
-            `<div class="small">Y: ${y} px</div>` +
-            `<div class="small">Ширина: ${width} px</div>` +
-            `<div class="small">Высота: ${height} px</div>` +
+            '<div class="mb-2 mt-3"><strong>Позиция и размер</strong></div>' +
+            createImageNumberProperty('X', 'x', x) +
+            createImageNumberProperty('Y', 'y', y) +
+            createImageNumberProperty('Ширина', 'width', width, 150) +
+            createImageNumberProperty('Высота', 'height', height, 150) +
             `<div class="small text-muted mt-2">Точек соединения: ${pointCount}</div>`;
+
+        this.attachImagePropertyListeners(konvaImg);
+    }
+
+    /**
+     * Подключение обработчиков для полей свойств изображения.
+     * @param {Object} konvaImg 
+     */
+    attachImagePropertyListeners(konvaImg) {
+        if (!this.container) return;
+
+        const inputs = this.container.querySelectorAll('.image-prop-input');
+        const applyImageProp = (input, rawValue) => {
+            const propName = input.getAttribute('data-prop');
+            let numValue = parseInt(rawValue, 10);
+
+            const getCurrentValue = (prop) => {
+                if (prop === 'x') return Math.round(konvaImg.x());
+                if (prop === 'y') return Math.round(konvaImg.y());
+                if (prop === 'width') return Math.round(konvaImg.width() * konvaImg.scaleX());
+                if (prop === 'height') return Math.round(konvaImg.height() * konvaImg.scaleY());
+                return 0;
+            };
+
+            if (isNaN(numValue)) {
+                input.value = getCurrentValue(propName);
+                return;
+            }
+
+            if (propName === 'width' || propName === 'height') {
+                numValue = Math.max(150, numValue);
+            }
+
+            input.value = numValue;
+
+            if (typeof this.onImagePositionOrSizeChange === 'function') {
+                this.onImagePositionOrSizeChange(konvaImg, propName, numValue);
+            }
+        };
+
+        inputs.forEach((input) => {
+            input.addEventListener('change', (e) => {
+                const val = e?.target ? e.target.value : input.value;
+                applyImageProp(input, val);
+            });
+            input.addEventListener('keydown', (e) => {
+                if (e.key === 'Enter') {
+                    input.blur();
+                }
+            });
+        });
     }
 
     /** Обновление панели свойств графического элемента. 
      * Вход: konvaImg (Konva.Image). */
     refreshImageProperties(konvaImg) {
-        if (this.selectedImage && this.selectedImage === konvaImg) {
+        if (!this.container || !this.selectedImage || this.selectedImage !== konvaImg) {
+            return;
+        }
+
+        const xInput = this.container.querySelector('.image-prop-input[data-prop="x"]');
+        const yInput = this.container.querySelector('.image-prop-input[data-prop="y"]');
+        const widthInput = this.container.querySelector('.image-prop-input[data-prop="width"]');
+        const heightInput = this.container.querySelector('.image-prop-input[data-prop="height"]');
+
+        if (!xInput || !yInput || !widthInput || !heightInput) {
             this.showPropertiesForImage(konvaImg);
+            return;
+        }
+
+        const currentX = konvaImg.x().toFixed(0);
+        const currentY = konvaImg.y().toFixed(0);
+        const currentWidth = (konvaImg.width() * konvaImg.scaleX()).toFixed(0);
+        const currentHeight = (konvaImg.height() * konvaImg.scaleY()).toFixed(0);
+
+        const activeElement = typeof document !== 'undefined' ? document.activeElement : null;
+
+        if (activeElement !== xInput) {
+            xInput.value = currentX;
+        }
+        if (activeElement !== yInput) {
+            yInput.value = currentY;
+        }
+        if (activeElement !== widthInput) {
+            widthInput.value = currentWidth;
+        }
+        if (activeElement !== heightInput) {
+            heightInput.value = currentHeight;
         }
     }
 
