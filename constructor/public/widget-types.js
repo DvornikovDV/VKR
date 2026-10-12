@@ -791,6 +791,9 @@ export function createWidget(type, config) {
   if (!defaults) { console.error(`Unknown widget type: ${type}`); return null; }
 
   const finalConfig = { ...defaults, ...config };
+  if (type === 'number-input' && config && config.currentValue === undefined) {
+    finalConfig.currentValue = undefined;
+  }
 
   switch (type) {
     case 'number-display': return new NumberDisplayWidget(finalConfig);
