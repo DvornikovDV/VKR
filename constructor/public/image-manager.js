@@ -119,33 +119,13 @@ class ImageManager {
         });
         handle.visible(false);
 
-        // Фиксация координат для расчета дельты смещения
-        let lastX = konvaImg.x();
-        let lastY = konvaImg.y();
+        // Связывание оверлеев и базовых координат перемещения
+        konvaImg._frame = frame;
+        konvaImg._handle = handle;
+        konvaImg._lastX = konvaImg.x();
+        konvaImg._lastY = konvaImg.y();
 
-        const updateOverlays = () => {
-            frame.position({
-                x: konvaImg.x() - padding,
-                y: konvaImg.y() - padding,
-            });
-            frame.size({
-                width: konvaImg.width() * konvaImg.scaleX() + padding * 2,
-                height: konvaImg.height() * konvaImg.scaleY() + padding * 2,
-            });
-            handle.position({
-                x: konvaImg.x() + konvaImg.width() * konvaImg.scaleX(),
-                y: konvaImg.y() + konvaImg.height() * konvaImg.scaleY(),
-            });
-
-            if (Array.isArray(konvaImg._cp_points)) {
-                konvaImg._cp_points.forEach((pt) => {
-                    const meta = pt.getAttr('cp-meta');
-                    const xy = this.sideAndOffsetToXY(konvaImg, meta.side, meta.offset);
-                    pt.position(xy);
-                });
-            }
-        };
-        updateOverlays();
+        this._updateOverlaysForImage(konvaImg);
 
         handle.on('dragmove', () => {
             const minW = 150;
@@ -157,7 +137,7 @@ class ImageManager {
             const newScaleY = Math.max(minScaleY, (handle.y() - konvaImg.y()) / konvaImg.height());
 
             konvaImg.scale({ x: newScaleX, y: newScaleY });
-            updateOverlays(); // Принудительно корректируем позицию handle, если вышли за границы
+            this._updateOverlaysForImage(konvaImg); // Принудительно корректируем позицию handle, если вышли за границы
 
             if (this.onImageScaled) this.onImageScaled(konvaImg);
             layer.batchDraw();
@@ -167,17 +147,17 @@ class ImageManager {
         konvaImg.on('dragmove', () => {
             const currentX = konvaImg.x();
             const currentY = konvaImg.y();
-            const deltaX = currentX - lastX;
-            const deltaY = currentY - lastY;
+            const deltaX = currentX - (typeof konvaImg._lastX === 'number' ? konvaImg._lastX : currentX);
+            const deltaY = currentY - (typeof konvaImg._lastY === 'number' ? konvaImg._lastY : currentY);
 
-            updateOverlays();
+            this._updateOverlaysForImage(konvaImg);
 
             if (this.onImageMoved) {
                 this.onImageMoved(konvaImg, deltaX, deltaY);
             }
 
-            lastX = currentX;
-            lastY = currentY;
+            konvaImg._lastX = currentX;
+            konvaImg._lastY = currentY;
             layer.batchDraw();
         });
 
@@ -189,7 +169,9 @@ class ImageManager {
             const deltaY = newY - konvaImg.y();
 
             konvaImg.position({ x: newX, y: newY });
-            updateOverlays();
+            konvaImg._lastX = newX;
+            konvaImg._lastY = newY;
+            this._updateOverlaysForImage(konvaImg);
 
             if (this.onImageMoved) {
                 this.onImageMoved(konvaImg, deltaX, deltaY);
@@ -213,11 +195,117 @@ class ImageManager {
             if (this.onFrameDoubleClick) { this.onFrameDoubleClick(konvaImg, frame); }
         });
 
-        konvaImg._frame = frame;
-        konvaImg._handle = handle;
-
         layer.add(frame);
         layer.add(handle);
+    }
+
+    /** Обновление положения и размеров рамки выделения, ручки масштабирования и точек соединения.
+     * Вход: konvaImg (Konva.Image). */
+    _updateOverlaysForImage(konvaImg) {
+        if (!konvaImg) return;
+        const padding = FRAME_PADDING;
+        const scaleX = typeof konvaImg.scaleX === 'function' ? konvaImg.scaleX() : 1;
+        const scaleY = typeof konvaImg.scaleY === 'function' ? konvaImg.scaleY() : 1;
+        const width = typeof konvaImg.width === 'function' ? konvaImg.width() : 0;
+        const height = typeof konvaImg.height === 'function' ? konvaImg.height() : 0;
+        const currentW = width * scaleX;
+        const currentH = height * scaleY;
+        const currentX = typeof konvaImg.x === 'function' ? konvaImg.x() : 0;
+        const currentY = typeof konvaImg.y === 'function' ? konvaImg.y() : 0;
+
+        if (konvaImg._frame) {
+            konvaImg._frame.position({
+                x: currentX - padding,
+                y: currentY - padding,
+            });
+            konvaImg._frame.size({
+                width: currentW + padding * 2,
+                height: currentH + padding * 2,
+            });
+        }
+
+        if (konvaImg._handle) {
+            konvaImg._handle.position({
+                x: currentX + currentW,
+                y: currentY + currentH,
+            });
+        }
+
+        if (Array.isArray(konvaImg._cp_points)) {
+            konvaImg._cp_points.forEach((pt) => {
+                const meta = pt.getAttr ? pt.getAttr('cp-meta') : null;
+                if (meta) {
+                    const xy = this.sideAndOffsetToXY(konvaImg, meta.side, meta.offset);
+                    pt.position(xy);
+                }
+            });
+        }
+    }
+
+    /** Программное изменение размеров изображения с ограничением >= 150 px.
+     * Вход: konvaImg (Konva.Image), newWidth (Number), newHeight (Number). */
+    updateDimensions(konvaImg, newWidth, newHeight) {
+        if (!konvaImg) return;
+
+        const scaleX = typeof konvaImg.scaleX === 'function' ? konvaImg.scaleX() : 1;
+        const scaleY = typeof konvaImg.scaleY === 'function' ? konvaImg.scaleY() : 1;
+        const naturalW = typeof konvaImg.width === 'function' ? konvaImg.width() : 1;
+        const naturalH = typeof konvaImg.height === 'function' ? konvaImg.height() : 1;
+
+        const currentW = naturalW * scaleX;
+        const currentH = naturalH * scaleY;
+
+        const parsedW = Number(newWidth);
+        const parsedH = Number(newHeight);
+        const targetW = Math.max(150, !Number.isNaN(parsedW) && newWidth !== null && newWidth !== undefined ? parsedW : currentW);
+        const targetH = Math.max(150, !Number.isNaN(parsedH) && newHeight !== null && newHeight !== undefined ? parsedH : currentH);
+
+        const newScaleX = targetW / naturalW;
+        const newScaleY = targetH / naturalH;
+
+        konvaImg.scale({ x: newScaleX, y: newScaleY });
+        this._updateOverlaysForImage(konvaImg);
+
+        if (this.onImageScaled) {
+            this.onImageScaled(konvaImg);
+        }
+
+        const layer = this.canvasManager?.getLayer?.();
+        if (layer) {
+            layer.batchDraw();
+        }
+    }
+
+    /** Программное изменение позиции изображения с обновлением дельты и базовых координат.
+     * Вход: konvaImg (Konva.Image), newX (Number), newY (Number). */
+    updatePosition(konvaImg, newX, newY) {
+        if (!konvaImg) return;
+
+        const currentX = typeof konvaImg.x === 'function' ? konvaImg.x() : 0;
+        const currentY = typeof konvaImg.y === 'function' ? konvaImg.y() : 0;
+
+        const parsedX = Number(newX);
+        const parsedY = Number(newY);
+        const targetX = !Number.isNaN(parsedX) && newX !== null && newX !== undefined ? parsedX : currentX;
+        const targetY = !Number.isNaN(parsedY) && newY !== null && newY !== undefined ? parsedY : currentY;
+
+        const deltaX = targetX - currentX;
+        const deltaY = targetY - currentY;
+
+        konvaImg.position({ x: targetX, y: targetY });
+        konvaImg._lastX = targetX;
+        konvaImg._lastY = targetY;
+
+        this._updateOverlaysForImage(konvaImg);
+
+        if (this.onImageMoved) {
+            this.onImageMoved(konvaImg, deltaX, deltaY);
+        }
+
+        const layer = this.canvasManager?.getLayer?.();
+        if (layer) {
+            layer.batchDraw();
+        }
     }
 
     /** Привязка вызова контекстного меню (ПКМ) к графическому узлу.
