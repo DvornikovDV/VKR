@@ -18,6 +18,7 @@ class ConnectionEditor {
         const segments = meta.segments;
         const handles = [];
         const layer = this.canvasManager.getLayer();
+        const overlayGroup = this.canvasManager?.getOverlayGroup?.() || layer;
 
         for (let i = 0; i < segments.length; i++) {
             const seg = segments[i];
@@ -72,11 +73,17 @@ class ConnectionEditor {
                 }
             });
 
-            layer.add(handle);
+            overlayGroup.add(handle);
             handles.push(handle);
         }
 
-        handles.forEach(h => layer.moveToTop(h));
+        handles.forEach(h => {
+            if (typeof h.moveToTop === 'function') {
+                h.moveToTop();
+            } else if (typeof overlayGroup.moveToTop === 'function') {
+                overlayGroup.moveToTop(h);
+            }
+        });
 
         meta.handles = handles;
         connection.setAttr('connection-meta', meta);

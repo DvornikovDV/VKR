@@ -73,7 +73,8 @@ class ConnectionPointManager {
         if (!Array.isArray(imageNode._cp_points)) imageNode._cp_points = [];
         imageNode._cp_points.push(point);
 
-        this.canvasManager.getLayer().add(point);
+        const pointsGroup = this.canvasManager?.getPointsGroup?.() || this.canvasManager.getLayer();
+        pointsGroup.add(point);
         this.points.push(point);
 
         if (this.onPointCreated) {
@@ -271,7 +272,8 @@ class ConnectionPointManager {
             if (!Array.isArray(imageNode._cp_points)) imageNode._cp_points = [];
             imageNode._cp_points.push(point);
 
-            layer.add(point);
+            const pointsGroup = this.canvasManager?.getPointsGroup?.() || layer;
+            pointsGroup.add(point);
             this.points.push(point);
         });
 

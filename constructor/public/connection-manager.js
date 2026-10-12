@@ -71,7 +71,8 @@ class ConnectionManager {
         pin1.fill('#dc3545');
         pin2.fill('#dc3545');
 
-        this.canvasManager.getLayer().add(connection);
+        const connectionsGroup = this.canvasManager?.getConnectionsGroup?.() || this.canvasManager.getLayer();
+        connectionsGroup.add(connection);
         this.connections.push(connection);
         this.canvasManager.getLayer().batchDraw();
 
@@ -307,7 +308,8 @@ class ConnectionManager {
             fromPin.fill('#dc3545');
             toPin.fill('#dc3545');
 
-            this.canvasManager.getLayer().add(connection);
+            const connectionsGroup = this.canvasManager?.getConnectionsGroup?.() || this.canvasManager.getLayer();
+            connectionsGroup.add(connection);
             this.connections.push(connection);
         });
 

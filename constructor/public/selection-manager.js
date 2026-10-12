@@ -39,6 +39,7 @@ class SelectionManager {
         this.clearSelection();
 
         const layer = this.canvasManager.getLayer();
+        const overlayGroup = this.canvasManager?.getOverlayGroup?.() || layer;
 
         // Подсветка: синяя тонкая рамка
         const highlight = new Konva.Rect({
@@ -53,8 +54,7 @@ class SelectionManager {
             listening: false
         });
 
-        layer.add(highlight);
-        layer.moveToTop(node);
+        overlayGroup.add(highlight);
         layer.batchDraw();
 
         const cleanup = () => {
@@ -78,6 +78,7 @@ class SelectionManager {
         if (!widget || !widget.konvaGroup) return;
 
         const layer = this.canvasManager.getLayer();
+        const overlayGroup = this.canvasManager?.getOverlayGroup?.() || layer;
         const group = widget.konvaGroup;
 
         // Синяя рамка вокруг виджета
@@ -93,8 +94,7 @@ class SelectionManager {
             listening: false
         });
 
-        layer.add(highlight);
-        layer.moveToTop(group);
+        overlayGroup.add(highlight);
         layer.batchDraw();
 
         const cleanup = () => {
@@ -112,6 +112,7 @@ class SelectionManager {
         this.clearSelection();
 
         const layer = this.canvasManager.getLayer();
+        const overlayGroup = this.canvasManager?.getOverlayGroup?.() || layer;
         const connMeta = connection.getAttr('connection-meta');
 
         // подсветка
@@ -123,8 +124,7 @@ class SelectionManager {
             listening: false
         });
 
-        layer.add(highlight);
-        layer.moveToTop(connection);
+        overlayGroup.add(highlight);
 
         // Сохранить ссылку на подсветку для обновления
         connMeta.highlightLine = highlight;

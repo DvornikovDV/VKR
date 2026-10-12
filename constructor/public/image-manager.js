@@ -41,7 +41,8 @@ class ImageManager {
             // Сохранение идентификатора в атрибутах узла для поиска
             konvaImg.setAttr('imageId', konvaImg._id);
 
-            layer.add(konvaImg);
+            const imagesGroup = this.canvasManager?.getImagesGroup?.() || layer;
+            imagesGroup.add(konvaImg);
             this.attachSelectionFrame(konvaImg);
             this.attachContextMenu(konvaImg);
             layer.draw();
@@ -195,8 +196,9 @@ class ImageManager {
             if (this.onFrameDoubleClick) { this.onFrameDoubleClick(konvaImg, frame); }
         });
 
-        layer.add(frame);
-        layer.add(handle);
+        const overlayGroup = this.canvasManager?.getOverlayGroup?.() || layer;
+        overlayGroup.add(frame);
+        overlayGroup.add(handle);
     }
 
     /** Обновление положения и размеров рамки выделения, ручки масштабирования и точек соединения.
