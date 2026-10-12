@@ -86,19 +86,30 @@ function createLayer() {
   };
 }
 
-function createImageNode() {
+function createImageNode(attrs = {}) {
+  let _x = attrs.x ?? 10;
+  let _y = attrs.y ?? 20;
+  let _width = attrs.width ?? 400;
+  let _height = attrs.height ?? 300;
+  let _scaleX = attrs.scaleX ?? 1;
+  let _scaleY = attrs.scaleY ?? 1;
+
   return {
-    x: () => 10,
-    y: () => 20,
-    width: () => 400,
-    height: () => 300,
-    scaleX: () => 1,
-    scaleY: () => 1,
+    x: () => _x,
+    y: () => _y,
+    width: () => _width,
+    height: () => _height,
+    scaleX: () => _scaleX,
+    scaleY: () => _scaleY,
+    scale: ({ x, y }) => {
+      if (typeof x === 'number') _scaleX = x;
+      if (typeof y === 'number') _scaleY = y;
+    },
   };
 }
 
-function createImageManager() {
-  const images = new Map([['image-1', createImageNode()]]);
+function createImageManager(imagesMap) {
+  const images = imagesMap || new Map([['image-1', createImageNode()]]);
 
   return {
     images: [],
@@ -268,4 +279,50 @@ test('FileManager layout load resyncs widget counter from mixed widget ids and i
 
   const nextWidget = widgetManager.create(createWidgetConfig('toggle', { y: 220 }));
   assert.equal(nextWidget.id, 'widget_toggle_13');
+});
+
+test('WidgetManager.onImageResize preserves fixed coordinates and mutual spacing upon image expansion', () => {
+  const imageNode = createImageNode({ x: 10, y: 20, width: 400, height: 300 });
+  const imageManager = createImageManager(new Map([['image-1', imageNode]]));
+  const manager = new WidgetManager(createLayer(), imageManager, {});
+
+  const widget1 = manager.create(createWidgetConfig('number-display', { x: 40, y: 60, width: 120, height: 32 }));
+  const widget2 = manager.create(createWidgetConfig('text-display', { x: 200, y: 60, width: 120, height: 32 }));
+
+  assert.equal(widget1.x, 40);
+  assert.equal(widget2.x, 200);
+  const initialDistance = widget2.x - widget1.x;
+  assert.equal(initialDistance, 160);
+
+  // Resize image from 400x300 to 800x600 (scale = 2)
+  imageNode.scale({ x: 2, y: 2 });
+  manager.onImageResize('image-1', 800, 600);
+
+  // Under Alternative A (fixed spacing):
+  // Widgets must retain their exact pixel positions and mutual distance!
+  assert.equal(widget1.x, 40, 'Widget 1 must remain at x=40 upon image expansion');
+  assert.equal(widget1.y, 60, 'Widget 1 must remain at y=60 upon image expansion');
+  assert.equal(widget2.x, 200, 'Widget 2 must remain at x=200 upon image expansion');
+  assert.equal(widget2.y, 60, 'Widget 2 must remain at y=60 upon image expansion');
+  assert.equal(widget2.x - widget1.x, initialDistance, 'Mutual distance between widgets must not expand');
+});
+
+test('WidgetManager.onImageResize clamps widgets only when contracting boundaries collide with them', () => {
+  const imageNode = createImageNode({ x: 10, y: 20, width: 500, height: 400 });
+  const imageManager = createImageManager(new Map([['image-1', imageNode]]));
+  const manager = new WidgetManager(createLayer(), imageManager, {});
+
+  // Widget 1 is on the left: x=50, width=100 (occupies [50..150])
+  const widget1 = manager.create(createWidgetConfig('number-display', { x: 50, y: 50, width: 100, height: 32 }));
+  // Widget 2 is near the right: x=350, width=100 (occupies [350..450])
+  const widget2 = manager.create(createWidgetConfig('text-display', { x: 350, y: 50, width: 100, height: 32 }));
+
+  // Contract image width from 500 down to 300 (new right boundary = imgX + 300 = 10 + 300 = 310)
+  imageNode.scale({ x: 300 / 500, y: 1 });
+  manager.onImageResize('image-1', 300, 400);
+
+  // Widget 1 (ends at 150) is well within 310, so it must NOT move!
+  assert.equal(widget1.x, 50, 'Widget 1 on untouched side must remain stationary at x=50');
+  // Widget 2 (ends at 450) exceeds 310, so it must be pushed left to 310 - 100 = 210
+  assert.equal(widget2.x, 210, 'Widget 2 must be clamped by shrinking right boundary to x=210');
 });

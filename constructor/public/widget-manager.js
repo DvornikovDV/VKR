@@ -228,9 +228,9 @@ export class WidgetManager {
   }
 
   /** Расчет координат в пределах границ родительского изображения.
-   * Вход: widget (Widget), x (Number), y (Number).
+   * Вход: widget (Widget), x (Number), y (Number), overrideWidth (Number|null), overrideHeight (Number|null).
    * Выход: Скорректированные координаты (Object {x, y}). */
-  _applyBoundaryConstraints(widget, x, y) {
+  _applyBoundaryConstraints(widget, x, y, overrideWidth = null, overrideHeight = null) {
     const image = this.imageManager.getImage(widget.imageId);
     if (!image) return { x, y };
 
@@ -240,8 +240,8 @@ export class WidgetManager {
     // Обеспечить что виджет полностью остается в пределах изображения
     const imgX = image.x();
     const imgY = image.y();
-    const imgWidth = image.width() * image.scaleX();
-    const imgHeight = image.height() * image.scaleY();
+    const imgWidth = typeof overrideWidth === 'number' ? overrideWidth : image.width() * image.scaleX();
+    const imgHeight = typeof overrideHeight === 'number' ? overrideHeight : image.height() * image.scaleY();
 
     if (boundedX < imgX) {
       boundedX = imgX;
@@ -363,6 +363,8 @@ export class WidgetManager {
   }
 
   /** Обработка изменения габаритов родительского изображения.
+   * Позиции виджетов сохраняются неизменными, за исключением случаев,
+   * когда сжимающиеся границы изображения давят на границы виджета.
    * Вход: imageId (String), newWidth (Number), newHeight (Number). */
   onImageResize(imageId, newWidth, newHeight) {
     const image = this.imageManager.getImage(imageId);
@@ -371,31 +373,23 @@ export class WidgetManager {
     const widgets = this.getWidgetsByImageId(imageId);
     const imgX = image.x();
     const imgY = image.y();
-    const oldWidth = image.width() * image.scaleX();
-    const oldHeight = image.height() * image.scaleY();
 
     widgets.forEach(widget => {
-      // Пересчет позиции по относительным координатам
-      let newX = imgX + widget.relativeX * newWidth;
-      let newY = imgY + widget.relativeY * newHeight;
-
-      const bounded = this._applyBoundaryConstraints(widget, newX, newY);
+      // 1. Проверяем текущее положение виджета относительно новых границ изображения.
+      // _applyBoundaryConstraints возвратит widget.x и widget.y без изменений,
+      // если новые границы изображения не задевают виджет.
+      const bounded = this._applyBoundaryConstraints(widget, widget.x, widget.y, newWidth, newHeight);
 
       widget.x = bounded.x;
       widget.y = bounded.y;
 
-      // Пропорциональное масштабирование габаритов виджета
-      if (oldWidth > 0 && oldHeight > 0) {
-        const scaleX = newWidth / oldWidth;
-        const scaleY = newHeight / oldHeight;
-        widget.width *= scaleX;
-        widget.height *= scaleY;
+      // 2. Актуализация относительных координат для экспорта схемы
+      if (newWidth > 0 && newHeight > 0) {
+        widget.relativeX = (bounded.x - imgX) / newWidth;
+        widget.relativeY = (bounded.y - imgY) / newHeight;
       }
 
-      // Актуализация относительных координат относительно новых размеров изображения
-      widget.relativeX = (bounded.x - imgX) / newWidth;
-      widget.relativeY = (bounded.y - imgY) / newHeight;
-
+      // 3. Синхронизация положения графического узла на холсте
       if (widget.konvaGroup) {
         widget.konvaGroup.x(bounded.x);
         widget.konvaGroup.y(bounded.y);
