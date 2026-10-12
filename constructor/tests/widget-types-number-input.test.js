@@ -237,3 +237,56 @@ test('createWidget instantiates NumberInputWidget with default currentValue', ()
   assert.strictEqual(widget.max, 100);
   assert.strictEqual(widget.step, 1);
 });
+
+test('NumberInputWidget.validate rejects booleans, non-numeric objects, and empty/whitespace strings', () => {
+  const widget = new NumberInputWidget({
+    id: 'v2',
+    type: 'number-input',
+    min: 0,
+    max: 10,
+    step: 1,
+    currentValue: 0
+  });
+
+  assert.strictEqual(widget.validate(false), false, 'boolean false must return false');
+  assert.strictEqual(widget.validate(true), false, 'boolean true must return false');
+  assert.strictEqual(widget.validate([]), false, 'array must return false');
+  assert.strictEqual(widget.validate({}), false, 'object must return false');
+  assert.strictEqual(widget.validate(''), false, 'empty string must return false');
+  assert.strictEqual(widget.validate('   '), false, 'whitespace string must return false');
+});
+
+test('NumberInputWidget._clampValue and validate enforce upper valid step when range is not divisible by step', () => {
+  // Case 1: min 0, max 10, step 4 -> valid steps: 0, 4, 8 (12 > 10)
+  const widget1 = new NumberInputWidget({
+    id: 'w_step4',
+    type: 'number-input',
+    min: 0,
+    max: 10,
+    step: 4
+  });
+
+  assert.strictEqual(widget1._clampValue(0), 0);
+  assert.strictEqual(widget1._clampValue(4), 4);
+  assert.strictEqual(widget1._clampValue(8), 8);
+  assert.strictEqual(widget1._clampValue(9), 8, '9 quantizes to 8');
+  assert.strictEqual(widget1._clampValue(10), 8, '10 clamps to highest valid step (8), not max (10)');
+  assert.strictEqual(widget1._clampValue(15), 8, 'value exceeding max clamps to highest valid step (8)');
+  assert.strictEqual(widget1.validate(8), true, 'valid step 8 passes validate');
+  assert.strictEqual(widget1.validate(10), false, 'non-step max bound 10 fails validate');
+
+  // Case 2: min 1, max 10, step 2 -> valid steps: 1, 3, 5, 7, 9
+  const widget2 = new NumberInputWidget({
+    id: 'w_step2',
+    type: 'number-input',
+    min: 1,
+    max: 10,
+    step: 2
+  });
+
+  assert.strictEqual(widget2._clampValue(9), 9);
+  assert.strictEqual(widget2._clampValue(10), 9, '10 clamps to highest valid step 9');
+  assert.strictEqual(widget2._clampValue(12), 9, '12 clamps to highest valid step 9');
+  assert.strictEqual(widget2.validate(9), true, 'valid step 9 passes validate');
+  assert.strictEqual(widget2.validate(10), false, 'non-step max bound 10 fails validate');
+});

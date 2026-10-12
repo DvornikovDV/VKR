@@ -529,10 +529,12 @@ export class NumberInputWidget extends InputWidget {
     if (v < this.min) v = this.min;
     if (v > this.max) v = this.max;
     if (this.step > 0) {
-      v = this.min + Math.round((v - this.min) / this.step) * this.step;
       const stepStr = String(this.step);
       const stepDecimals = stepStr.includes('.') ? stepStr.split('.')[1].length : 0;
+      const maxValidStep = Number((this.min + Math.floor((this.max - this.min) / this.step) * this.step).toFixed(stepDecimals));
+      v = this.min + Math.round((v - this.min) / this.step) * this.step;
       v = Number(v.toFixed(stepDecimals));
+      if (v > maxValidStep) v = maxValidStep;
     }
     if (v < this.min) v = this.min;
     if (v > this.max) v = this.max;
@@ -540,7 +542,9 @@ export class NumberInputWidget extends InputWidget {
   }
 
   validate(value) {
-    if (value === null || value === undefined || value === '') return false;
+    if (value === null || value === undefined || typeof value === 'boolean') return false;
+    if (typeof value !== 'number' && typeof value !== 'string') return false;
+    if (typeof value === 'string' && value.trim() === '') return false;
     const num = Number(value);
     if (!Number.isFinite(num)) return false;
     if (num < this.min || num > this.max) return false;
