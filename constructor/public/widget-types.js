@@ -313,6 +313,7 @@ export const WIDGET_DEFAULTS = {
     min: 0,
     max: 100,
     step: 1,
+    currentValue: 0,
     readonly: false
   },
   'text-input': {
@@ -520,12 +521,35 @@ export class NumberInputWidget extends InputWidget {
     this.min = validateNumber(config.min, 0);
     this.max = validateNumber(config.max, 100);
     this.step = validateNumber(config.step, 1);
-    this.currentValue = validateNumber(config.currentValue, this.min);
+    this.currentValue = this._clampValue(config.currentValue !== undefined ? config.currentValue : this.min);
+  }
+
+  _clampValue(value) {
+    let v = validateNumber(value, this.min);
+    if (v < this.min) v = this.min;
+    if (v > this.max) v = this.max;
+    if (this.step > 0) {
+      v = this.min + Math.round((v - this.min) / this.step) * this.step;
+      const stepStr = String(this.step);
+      const stepDecimals = stepStr.includes('.') ? stepStr.split('.')[1].length : 0;
+      v = Number(v.toFixed(stepDecimals));
+    }
+    if (v < this.min) v = this.min;
+    if (v > this.max) v = this.max;
+    return v;
   }
 
   validate(value) {
-    const num = validateNumber(value);
-    return num >= this.min && num <= this.max;
+    if (value === null || value === undefined || value === '') return false;
+    const num = Number(value);
+    if (!Number.isFinite(num)) return false;
+    if (num < this.min || num > this.max) return false;
+    return this._clampValue(num) === num;
+  }
+
+  setValue(value) {
+    this.currentValue = this._clampValue(value);
+    return true;
   }
 
   render(layer) {
