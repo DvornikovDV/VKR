@@ -14,7 +14,8 @@ const VALIDATION_RULES = {
     step: { min: 0.1, max: Infinity, type: 'float' },
     maxLength: { min: 1, max: 1000, type: 'integer' },
     borderWidth: { min: 1, max: 10, type: 'integer' },
-    value: { min: -Infinity, max: Infinity, type: 'number' }
+    value: { min: -Infinity, max: Infinity, type: 'number' },
+    currentValue: { min: -Infinity, max: Infinity, type: 'number' }
 };
 
 // Вспомогательные функции для генерации HTML-разметки.
@@ -81,10 +82,12 @@ function createInputParametersSection(widget) {
         const min = widget.min ?? 0;
         const max = widget.max ?? 100;
         const step = widget.step ?? 1;
+        const currentValue = widget.currentValue ?? min;
         html += `
     ${createNumberProperty('Min', 'min', min)}
     ${createNumberProperty('Max', 'max', max)}
-    ${createNumberProperty('Step', 'step', step, '', '', '0.1')}`;
+    ${createNumberProperty('Step', 'step', step, '', '', '0.1')}
+    ${createNumberProperty('Текущее значение', 'currentValue', currentValue)}`;
     } else if (widget.type === 'text-input') {
         const maxLength = widget.maxLength ?? 50;
         const pattern = widget.pattern || '.*';
@@ -200,7 +203,7 @@ class PropertiesPanel {
 
     getAllowedCommandTypes(widgetType) {
         if (widgetType === 'toggle') return ['set_bool'];
-        if (widgetType === 'slider') return ['set_number'];
+        if (widgetType === 'slider' || widgetType === 'number-input') return ['set_number'];
         if (widgetType === 'button') return ['set_bool', 'set_number'];
         return [];
     }
@@ -1066,6 +1069,47 @@ class PropertiesPanel {
                     if (value < min) value = min;
                     if (value > max) value = max;
                     widget.value = value;
+                }
+
+                // Автокоррекция границ и ограничение текущего значения для цифрового ввода
+                if (widget.type === 'number-input') {
+                    if (propName === 'min' && typeof widget.min === 'number') {
+                        const step = widget.step || 1;
+                        if (typeof widget.max !== 'number' || widget.min >= widget.max) {
+                            const stepStr = String(step);
+                            const stepDecimals = stepStr.includes('.') ? stepStr.split('.')[1].length : 0;
+                            widget.max = Number((widget.min + step).toFixed(stepDecimals));
+                            const maxInput = this.container.querySelector('.widget-prop-input[data-prop="max"]');
+                            if (maxInput) maxInput.value = widget.max;
+                        }
+                    } else if (propName === 'max' && typeof widget.max === 'number') {
+                        const step = widget.step || 1;
+                        if (typeof widget.min !== 'number' || widget.max <= widget.min) {
+                            const stepStr = String(step);
+                            const stepDecimals = stepStr.includes('.') ? stepStr.split('.')[1].length : 0;
+                            widget.min = Number((widget.max - step).toFixed(stepDecimals));
+                            const minInput = this.container.querySelector('.widget-prop-input[data-prop="min"]');
+                            if (minInput) minInput.value = widget.min;
+                        }
+                    }
+
+                    if (propName === 'min' || propName === 'max' || propName === 'step') {
+                        if (typeof widget._clampValue === 'function') {
+                            widget.currentValue = widget._clampValue(widget.currentValue);
+                        } else {
+                            if (widget.currentValue < widget.min) widget.currentValue = widget.min;
+                            if (widget.currentValue > widget.max) widget.currentValue = widget.max;
+                        }
+                        const currentValueInput = this.container.querySelector('.widget-prop-input[data-prop="currentValue"]');
+                        if (currentValueInput) {
+                            currentValueInput.value = widget.currentValue;
+                        }
+                    } else if (propName === 'currentValue') {
+                        if (typeof widget._clampValue === 'function') {
+                            widget.currentValue = widget._clampValue(widget.currentValue);
+                            input.value = widget.currentValue;
+                        }
+                    }
                 }
             }
 
