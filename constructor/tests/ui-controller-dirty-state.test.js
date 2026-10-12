@@ -295,3 +295,124 @@ test('UIController layout boundary preserves button commandValue outside binding
         ],
     });
 });
+
+test('UIController delegates propertiesPanel onImagePositionOrSizeChange to imageManager and sets layoutDirty', () => {
+    const { controller, calls } = createControllerHarness();
+
+    const positionCalls = [];
+    const dimensionCalls = [];
+
+    const mockImage = {
+        x: () => 100,
+        y: () => 200,
+        width: () => 400,
+        height: () => 300,
+        scaleX: () => 1,
+        scaleY: () => 1,
+        getAttr: () => 'image-1',
+    };
+
+    controller.imageManager = {
+        updatePosition: (img, x, y) => positionCalls.push({ img, x, y }),
+        updateDimensions: (img, w, h) => dimensionCalls.push({ img, w, h }),
+    };
+    controller.propertiesPanel = {};
+    controller.connectionPointManager = {};
+    controller.connectionManager = {};
+    controller.selectionManager = {};
+    controller.widgetManager = {};
+    controller.bindingsManager = { allDevices: [] };
+
+    controller.setupManagerCallbacks();
+
+    assert.equal(typeof controller.propertiesPanel.onImagePositionOrSizeChange, 'function', 'onImagePositionOrSizeChange must be wired');
+
+    // 1. Change X coordinate
+    controller.propertiesPanel.onImagePositionOrSizeChange(mockImage, 'x', 150);
+    assert.deepEqual(positionCalls.at(-1), { img: mockImage, x: 150, y: 200 });
+    assert.deepEqual(calls.at(-1), { layoutDirty: true, bindingsDirty: false });
+
+    // 2. Change Y coordinate
+    controller.propertiesPanel.onImagePositionOrSizeChange(mockImage, 'y', 250);
+    assert.deepEqual(positionCalls.at(-1), { img: mockImage, x: 100, y: 250 });
+    assert.deepEqual(calls.at(-1), { layoutDirty: true, bindingsDirty: false });
+
+    // 3. Change Width
+    controller.propertiesPanel.onImagePositionOrSizeChange(mockImage, 'width', 500);
+    assert.deepEqual(dimensionCalls.at(-1), { img: mockImage, w: 500, h: 300 });
+    assert.deepEqual(calls.at(-1), { layoutDirty: true, bindingsDirty: false });
+
+    // 4. Change Height
+    controller.propertiesPanel.onImagePositionOrSizeChange(mockImage, 'height', 450);
+    assert.deepEqual(dimensionCalls.at(-1), { img: mockImage, w: 400, h: 450 });
+    assert.deepEqual(calls.at(-1), { layoutDirty: true, bindingsDirty: false });
+});
+
+test('UIController syncs canvas image drag and scale events to propertiesPanel and dirty state', () => {
+    const { controller, calls } = createControllerHarness();
+
+    const refreshedImages = [];
+    const mockImage = {
+        x: () => 100,
+        y: () => 200,
+        width: () => 400,
+        height: () => 300,
+        scaleX: () => 1,
+        scaleY: () => 1,
+        getAttr: (attr) => (attr === 'imageId' ? 'image-1' : null),
+        _cp_points: [],
+    };
+
+    controller.imageManager = {
+        getImage: () => mockImage,
+    };
+    controller.propertiesPanel = {
+        refreshImageProperties: (img) => refreshedImages.push(img),
+    };
+    controller.connectionPointManager = {};
+    controller.connectionManager = {
+        updateConnectionsForPin: () => {},
+    };
+    controller.selectionManager = {};
+    controller.widgetManager = {
+        onImageMove: () => {},
+        onImageResize: () => {},
+    };
+    controller.bindingsManager = { allDevices: [] };
+
+    controller.setupManagerCallbacks();
+
+    // 1. onImageMoved should refresh image properties in propertiesPanel
+    controller.imageManager.onImageMoved(mockImage, 10, 20);
+    assert.equal(refreshedImages.length, 1);
+    assert.equal(refreshedImages[0], mockImage);
+
+    // 2. onImageScaled should refresh image properties in propertiesPanel
+    controller.imageManager.onImageScaled(mockImage);
+    assert.equal(refreshedImages.length, 2);
+    assert.equal(refreshedImages[1], mockImage);
+
+    // 3. Canvas drag completion should notify layoutDirty: true
+    // When imageManager.onImageDragEnd is triggered
+    controller.imageManager.onImageDragEnd(mockImage);
+    assert.deepEqual(calls.at(-1), { layoutDirty: true, bindingsDirty: false });
+
+    // When stage 'dragend' event fires
+    const stageHandlers = new Map();
+    controller.canvasManager = {
+        getStage: () => ({
+            on: (event, handler) => stageHandlers.set(event, handler),
+        }),
+    };
+    controller.getElement = () => null;
+    controller.getRootElement = () => ({
+        querySelectorAll: () => [],
+    });
+    controller.setupEventListeners();
+
+    const dragEndHandler = stageHandlers.get('dragend');
+    assert.equal(typeof dragEndHandler, 'function', 'Stage dragend event handler must be registered');
+    dragEndHandler();
+    assert.deepEqual(calls.at(-1), { layoutDirty: true, bindingsDirty: false });
+});
+

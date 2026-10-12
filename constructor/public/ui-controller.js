@@ -701,6 +701,10 @@ class UIController {
             if (imageId) {
                 this.widgetManager.onImageMove(imageId, deltaX, deltaY);
             }
+
+            if (this.propertiesPanel && typeof this.propertiesPanel.refreshImageProperties === 'function') {
+                this.propertiesPanel.refreshImageProperties(konvaImg);
+            }
         };
 
         // Обновление соединений и виджетов при масштабировании изображения
@@ -720,6 +724,17 @@ class UIController {
                     this.widgetManager.onImageResize(imageId, image.width() * image.scaleX(), image.height() * image.scaleY());
                 }
             }
+            if (this.propertiesPanel && typeof this.propertiesPanel.refreshImageProperties === 'function') {
+                this.propertiesPanel.refreshImageProperties(konvaImg);
+            }
+        };
+
+        // Завершение перемещения изображения на холсте
+        this.imageManager.onImageDragEnd = (konvaImg) => {
+            if (this.propertiesPanel && typeof this.propertiesPanel.refreshImageProperties === 'function' && konvaImg) {
+                this.propertiesPanel.refreshImageProperties(konvaImg);
+            }
+            this.notifyDirtyState({ layoutDirty: true });
         };
 
         // Удаление виджетов при удалении изображения
@@ -890,6 +905,29 @@ class UIController {
             this.notifyDirtyState({ bindingsDirty: true });
         };
 
+        this.propertiesPanel.onImagePositionOrSizeChange = (konvaImg, propName, value) => {
+            if (this.imageManager) {
+                if (propName === 'x') {
+                    const currentY = typeof konvaImg.y === 'function' ? konvaImg.y() : 0;
+                    this.imageManager.updatePosition(konvaImg, value, currentY);
+                } else if (propName === 'y') {
+                    const currentX = typeof konvaImg.x === 'function' ? konvaImg.x() : 0;
+                    this.imageManager.updatePosition(konvaImg, currentX, value);
+                } else if (propName === 'width') {
+                    const scaleY = typeof konvaImg.scaleY === 'function' ? konvaImg.scaleY() : 1;
+                    const naturalH = typeof konvaImg.height === 'function' ? konvaImg.height() : 0;
+                    const currentHeight = naturalH * scaleY;
+                    this.imageManager.updateDimensions(konvaImg, value, currentHeight);
+                } else if (propName === 'height') {
+                    const scaleX = typeof konvaImg.scaleX === 'function' ? konvaImg.scaleX() : 1;
+                    const naturalW = typeof konvaImg.width === 'function' ? konvaImg.width() : 0;
+                    const currentWidth = naturalW * scaleX;
+                    this.imageManager.updateDimensions(konvaImg, currentWidth, value);
+                }
+            }
+            this.notifyDirtyState({ layoutDirty: true });
+        };
+
         this.propertiesPanel.onWidgetPositionOrSizeChange = (widget, propName, value) => {
             if (this.widgetManager) {
                 if (propName === 'x') {
@@ -1020,14 +1058,20 @@ class UIController {
             });
         }
 
-        const stage = this.canvasManager.getStage();
-        if (stage) {
+        const stage = this.canvasManager ? this.canvasManager.getStage() : null;
+        if (stage && typeof stage.on === 'function') {
             stage.on('click', (e) => {
                 if (e.target === stage) {
                     this.setConnectionEditMode(false);
                     this.selectionManager.clearSelection();
                     this.propertiesPanel.showDefaultMessage();
                 }
+            });
+            stage.on('dragend', (e) => {
+                if (e && e.target && this.propertiesPanel && typeof this.propertiesPanel.refreshImageProperties === 'function') {
+                    this.propertiesPanel.refreshImageProperties(e.target);
+                }
+                this.notifyDirtyState({ layoutDirty: true });
             });
         }
     }
