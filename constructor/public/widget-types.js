@@ -65,9 +65,20 @@ export class DisplayWidget {
     return value;
   }
 
+  captureZIndex() {
+    return this.konvaGroup ? this.konvaGroup.getZIndex() : -1;
+  }
+
+  restoreZIndex(previousZIndex) {
+    if (previousZIndex >= 0 && this.konvaGroup) {
+      this.konvaGroup.setZIndex(previousZIndex);
+    }
+  }
+
   // Вспомогательный метод рендеринга прямоугольного контейнера с текстом.
   // Вход: layer (Konva.Layer), displayText (String), textConfig (Object).
   renderRectWithText(layer, displayText, textConfig = {}) {
+    const previousZIndex = this.captureZIndex();
     if (this.konvaGroup) this.konvaGroup.destroy();
 
     this.konvaGroup = new Konva.Group({ x: this.x, y: this.y, width: this.width, height: this.height });
@@ -99,6 +110,7 @@ export class DisplayWidget {
     this.konvaGroup.add(background);
     this.konvaGroup.add(text);
     layer.add(this.konvaGroup);
+    this.restoreZIndex(previousZIndex);
   }
 }
 
@@ -152,9 +164,20 @@ export class InputWidget {
     return false;
   }
 
+  captureZIndex() {
+    return this.konvaGroup ? this.konvaGroup.getZIndex() : -1;
+  }
+
+  restoreZIndex(previousZIndex) {
+    if (previousZIndex >= 0 && this.konvaGroup) {
+      this.konvaGroup.setZIndex(previousZIndex);
+    }
+  }
+
   // Вспомогательный метод рендеринга прямоугольного контейнера ввода с текстом.
   // Вход: layer (Konva.Layer), displayText (String), textFill (String).
   renderRectWithText(layer, displayText, textFill) {
+    const previousZIndex = this.captureZIndex();
     if (this.konvaGroup) this.konvaGroup.destroy();
 
     this.konvaGroup = new Konva.Group({ x: this.x, y: this.y, width: this.width, height: this.height });
@@ -186,6 +209,7 @@ export class InputWidget {
     this.konvaGroup.add(background);
     this.konvaGroup.add(text);
     layer.add(this.konvaGroup);
+    this.restoreZIndex(previousZIndex);
   }
 }
 
@@ -217,6 +241,16 @@ export class ControlWidget {
 
   getCategory() {
     return 'control';
+  }
+
+  captureZIndex() {
+    return this.konvaGroup ? this.konvaGroup.getZIndex() : -1;
+  }
+
+  restoreZIndex(previousZIndex) {
+    if (previousZIndex >= 0 && this.konvaGroup) {
+      this.konvaGroup.setZIndex(previousZIndex);
+    }
   }
 
   render(layer) { throw new Error('render() must be implemented in subclass'); }
@@ -393,6 +427,7 @@ export class LabelWidget extends DisplayWidget {
   }
 
   render(layer) {
+    const previousZIndex = this.captureZIndex();
     if (this.konvaGroup) this.konvaGroup.destroy();
 
     this.konvaGroup = new Konva.Group({ x: this.x, y: this.y, width: this.width, height: this.height });
@@ -423,6 +458,7 @@ export class LabelWidget extends DisplayWidget {
     this.konvaGroup.add(hitArea);
     this.konvaGroup.add(text);
     layer.add(this.konvaGroup);
+    this.restoreZIndex(previousZIndex);
   }
 
   onValueUpdate() {
@@ -441,6 +477,7 @@ export class LedWidget extends DisplayWidget {
   }
 
   render(layer) {
+    const previousZIndex = this.captureZIndex();
     if (this.konvaGroup) this.konvaGroup.destroy();
 
     this.konvaGroup = new Konva.Group({ x: this.x, y: this.y, width: this.width, height: this.height });
@@ -467,6 +504,7 @@ export class LedWidget extends DisplayWidget {
 
     this.konvaGroup.add(led);
     layer.add(this.konvaGroup);
+    this.restoreZIndex(previousZIndex);
   }
 
   onValueUpdate(newValue, layer) {
@@ -534,6 +572,7 @@ export class ToggleWidget extends ControlWidget {
   }
 
   render(layer) {
+    const previousZIndex = this.captureZIndex();
     if (this.konvaGroup) this.konvaGroup.destroy();
 
     this.konvaGroup = new Konva.Group({ x: this.x, y: this.y, width: this.width, height: this.height });
@@ -576,6 +615,7 @@ export class ToggleWidget extends ControlWidget {
     this.konvaGroup.add(knob);
     this.konvaGroup.add(label);
     layer.add(this.konvaGroup);
+    this.restoreZIndex(previousZIndex);
   }
 }
 
@@ -590,6 +630,7 @@ export class ButtonWidget extends ControlWidget {
   }
 
   render(layer) {
+    const previousZIndex = this.captureZIndex();
     if (this.konvaGroup) this.konvaGroup.destroy();
 
     this.konvaGroup = new Konva.Group({ x: this.x, y: this.y, width: this.width, height: this.height });
@@ -621,6 +662,7 @@ export class ButtonWidget extends ControlWidget {
     this.konvaGroup.add(background);
     this.konvaGroup.add(label);
     layer.add(this.konvaGroup);
+    this.restoreZIndex(previousZIndex);
   }
 }
 
@@ -649,6 +691,7 @@ export class SliderWidget extends ControlWidget {
   }
 
   render(layer) {
+    const previousZIndex = this.captureZIndex();
     if (this.konvaGroup) this.konvaGroup.destroy();
 
     this.konvaGroup = new Konva.Group({ x: this.x, y: this.y, width: this.width, height: this.height });
@@ -708,6 +751,7 @@ export class SliderWidget extends ControlWidget {
     this.konvaGroup.add(valueText);
     this.konvaGroup.add(knob);
     layer.add(this.konvaGroup);
+    this.restoreZIndex(previousZIndex);
   }
 }
 
