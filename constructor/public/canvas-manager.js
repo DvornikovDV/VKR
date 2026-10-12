@@ -25,6 +25,11 @@ class CanvasManager {
     this.stage = null
     this.layer = null
     this.gridGroup = null
+    this.imagesGroup = null
+    this.connectionsGroup = null
+    this.pointsGroup = null
+    this.widgetsGroup = null
+    this.overlayGroup = null
     this.zoom = 1
     this.isPanning = false
     this.resizeObserver = null
@@ -134,6 +139,19 @@ class CanvasManager {
     this.stage.add(this.layer)
 
     this.addGrid()
+
+    this.imagesGroup = new Konva.Group()
+    this.connectionsGroup = new Konva.Group()
+    this.pointsGroup = new Konva.Group()
+    this.widgetsGroup = new Konva.Group()
+    this.overlayGroup = new Konva.Group()
+
+    this.layer.add(this.imagesGroup)
+    this.layer.add(this.connectionsGroup)
+    this.layer.add(this.pointsGroup)
+    this.layer.add(this.widgetsGroup)
+    this.layer.add(this.overlayGroup)
+    this.layer.draw()
   }
 
   addGrid() {
@@ -338,6 +356,30 @@ class CanvasManager {
     return this.layer
   }
 
+  getGridGroup() {
+    return this.gridGroup
+  }
+
+  getImagesGroup() {
+    return this.imagesGroup
+  }
+
+  getConnectionsGroup() {
+    return this.connectionsGroup
+  }
+
+  getPointsGroup() {
+    return this.pointsGroup
+  }
+
+  getWidgetsGroup() {
+    return this.widgetsGroup
+  }
+
+  getOverlayGroup() {
+    return this.overlayGroup
+  }
+
   destroy() {
     if (this._destroyed) {
       this.resolveReadyOnce()
@@ -369,6 +411,11 @@ class CanvasManager {
 
     this.layer = null
     this.gridGroup = null
+    this.imagesGroup = null
+    this.connectionsGroup = null
+    this.pointsGroup = null
+    this.widgetsGroup = null
+    this.overlayGroup = null
     this.isPanning = false
   }
 }
