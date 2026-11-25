@@ -286,14 +286,14 @@ function resolveLedRadius(widget: DashboardWidget, width: number, height: number
   return Math.max(6, Math.min(width, height) / 2)
 }
 
-function resolveSliderBounds(widget: DashboardWidget): { min: number; max: number } {
+function resolveNumericWidgetBounds(widget: DashboardWidget): { min: number; max: number } {
   const min = toFiniteNumber(widget.min, 0)
   const max = toFiniteNumber(widget.max, 100)
 
   return max > min ? { min, max } : { min: 0, max: 100 }
 }
 
-function resolveCommandSliderBounds(
+function resolveCommandNumericBounds(
   widget: DashboardWidget,
   commandProjection: DashboardRuntimeProjection['commandAvailabilityByWidgetId'][string] | undefined,
 ): { min: number; max: number } {
@@ -310,7 +310,13 @@ function resolveCommandSliderBounds(
     return { min: commandMin, max: commandMax }
   }
 
-  return resolveSliderBounds(widget)
+  return resolveNumericWidgetBounds(widget)
+}
+
+function resolveNumberInputStep(widget: DashboardWidget): number {
+  return typeof widget.step === 'number' && Number.isFinite(widget.step) && widget.step > 0
+    ? widget.step
+    : 1
 }
 
 function selectCommandAvailabilityReason(
@@ -426,7 +432,7 @@ export function DashboardVisualSurface({
           const commandProjection = runtimeProjection?.commandAvailabilityByWidgetId[widget.id]
           const widgetProjection = widgetProjectionById.get(widget.id)
           const actualValue = widgetProjection?.value
-          const bounds = resolveCommandSliderBounds(widget, commandProjection)
+          const bounds = resolveCommandNumericBounds(widget, commandProjection)
           const currentValue = clamp(
             typeof actualValue === 'number' && Number.isFinite(actualValue) ? actualValue : bounds.min,
             bounds.min,
@@ -450,6 +456,55 @@ export function DashboardVisualSurface({
             availabilityReason: selectCommandAvailabilityReason(commandProjection),
             min: bounds.min,
             max: bounds.max,
+            value: currentValue,
+            left,
+            top,
+            width,
+            height,
+            disabled: isPending || !canCommit,
+            canCommit,
+          }
+        })
+        .filter((anchor): anchor is NonNullable<typeof anchor> => anchor !== null),
+    [commandLifecycleByWidgetId, runtimeLayout.runtimeRenderableWidgets, runtimeProjection, viewport, widgetProjectionById],
+  )
+  const commandNumberInputAnchors = useMemo(
+    () =>
+      runtimeLayout.runtimeRenderableWidgets
+        .map((widget) => {
+          if (widget.type !== 'number-input') {
+            return null
+          }
+
+          const commandProjection = runtimeProjection?.commandAvailabilityByWidgetId[widget.id]
+          const widgetProjection = widgetProjectionById.get(widget.id)
+          const actualValue = widgetProjection?.value
+          const bounds = resolveCommandNumericBounds(widget, commandProjection)
+          const step = resolveNumberInputStep(widget)
+          const currentValue = clamp(
+            typeof actualValue === 'number' && Number.isFinite(actualValue) ? actualValue : bounds.min,
+            bounds.min,
+            bounds.max,
+          )
+          const left = viewport.offsetX + toFiniteNumber(widget.x, 0) * viewport.scale
+          const top = viewport.offsetY + toFiniteNumber(widget.y, 0) * viewport.scale
+          const width = Math.max(1, resolveWidgetWidth(widget) * viewport.scale)
+          const height = Math.max(1, resolveWidgetHeight(widget) * viewport.scale)
+          const lifecycle = commandLifecycleByWidgetId[widget.id]
+          const isPending = lifecycle?.status === 'pending'
+          const canCommit =
+            Boolean(commandProjection?.isExecutable) &&
+            commandProjection?.commandType === 'set_number' &&
+            Boolean(commandProjection.commandBinding)
+
+          return {
+            widgetId: widget.id,
+            deviceId: commandProjection?.commandBinding?.deviceId ?? null,
+            commandType: commandProjection?.commandType ?? null,
+            availabilityReason: selectCommandAvailabilityReason(commandProjection),
+            min: bounds.min,
+            max: bounds.max,
+            step,
             value: currentValue,
             left,
             top,
@@ -579,6 +634,30 @@ export function DashboardVisualSurface({
   )
 
   const [draftSliderValuesByWidgetId, setDraftSliderValuesByWidgetId] = useState<Record<string, number>>({})
+  const [draftNumberInputValuesByWidgetId, setDraftNumberInputValuesByWidgetId] = useState<
+    Record<string, string>
+  >({})
+
+  useEffect(() => {
+    setDraftNumberInputValuesByWidgetId((previous) => {
+      let changed = false
+      const next = { ...previous }
+      const activeWidgetIds = new Set(
+        commandNumberInputAnchors
+          .filter((anchor) => anchor.canCommit && !anchor.disabled)
+          .map((anchor) => anchor.widgetId),
+      )
+
+      for (const widgetId of Object.keys(next)) {
+        if (!activeWidgetIds.has(widgetId)) {
+          delete next[widgetId]
+          changed = true
+        }
+      }
+
+      return changed ? next : previous
+    })
+  }, [commandNumberInputAnchors])
 
   useEffect(() => {
     setDraftSliderValuesByWidgetId((previous) => {
@@ -662,6 +741,60 @@ export function DashboardVisualSurface({
       value: clamp(draftValue, anchor.min, anchor.max),
     })
     clearDraftSliderValue(anchor.widgetId)
+  }
+
+  const clearDraftNumberInputValue = (widgetId: string) => {
+    setDraftNumberInputValuesByWidgetId((previous) => {
+      if (!Object.prototype.hasOwnProperty.call(previous, widgetId)) {
+        return previous
+      }
+
+      const next = { ...previous }
+      delete next[widgetId]
+      return next
+    })
+  }
+
+  const commitNumberInputValue = (
+    anchor: (typeof commandNumberInputAnchors)[number],
+    committedRawValue?: string,
+  ) => {
+    if (
+      anchor.disabled ||
+      !anchor.canCommit ||
+      !anchor.deviceId ||
+      anchor.commandType !== 'set_number' ||
+      !onCommandCommit
+    ) {
+      return
+    }
+
+    const hasDraftValue = Object.prototype.hasOwnProperty.call(
+      draftNumberInputValuesByWidgetId,
+      anchor.widgetId,
+    )
+    const rawValue =
+      committedRawValue ??
+      (hasDraftValue ? draftNumberInputValuesByWidgetId[anchor.widgetId] : String(anchor.value))
+    const trimmed = rawValue.trim()
+    if (trimmed.length === 0) {
+      clearDraftNumberInputValue(anchor.widgetId)
+      return
+    }
+
+    const parsedValue = Number(trimmed)
+    if (!Number.isFinite(parsedValue)) {
+      clearDraftNumberInputValue(anchor.widgetId)
+      return
+    }
+
+    onCommandCommit({
+      widgetId: anchor.widgetId,
+      deviceId: anchor.deviceId,
+      commandType: anchor.commandType,
+      value: clamp(parsedValue, anchor.min, anchor.max),
+    })
+    clearDraftNumberInputValue(anchor.widgetId)
   }
 
   return (
@@ -869,7 +1002,9 @@ export function DashboardVisualSurface({
               const isToggleWidget = widget.type === 'toggle'
               const isSliderWidget = widget.type === 'slider'
               const isButtonWidget = widget.type === 'button'
-              const isRuntimeValueWidget = isVisualValueWidget || isToggleWidget || isSliderWidget
+              const isNumberInputWidget = widget.type === 'number-input'
+              const isRuntimeValueWidget =
+                isVisualValueWidget || isToggleWidget || isSliderWidget || isNumberInputWidget
               const widgetText = isVisualValueWidget && widgetProjection ? widgetProjection.visualValue : widget.id
               const isLedWidget = widget.type === 'led'
               const isUnsupportedVisualWidget = !isLedWidget && !isRuntimeValueWidget && !isButtonWidget
@@ -877,7 +1012,7 @@ export function DashboardVisualSurface({
               const readOnlyTextY = y + Math.max(20, height / 2)
               const isToggleOn = actualValue === true
               const ledOn = actualValue === true
-              const sliderBounds = resolveSliderBounds(widget)
+              const sliderBounds = resolveNumericWidgetBounds(widget)
               const sliderValue = typeof actualValue === 'number' ? actualValue : null
               const sliderRatio =
                 sliderValue === null
@@ -1068,6 +1203,32 @@ export function DashboardVisualSurface({
                         verticalAlign="middle"
                         text={widgetCaption}
                         fontSize={Math.min(fontSize, 14)}
+                        fill={textFill}
+                        listening={false}
+                      />
+                    </>
+                  ) : isNumberInputWidget ? (
+                    <>
+                      <Rect
+                        data-testid={`dashboard-visual-widget-shell-${widget.id}`}
+                        x={x}
+                        y={y}
+                        width={width}
+                        height={height}
+                        cornerRadius={4}
+                        fill={fill}
+                        stroke={typeof widget.borderColor === 'string' ? widget.borderColor : '#38bdf8'}
+                        strokeWidth={2}
+                        listening={false}
+                      />
+                      <Text
+                        data-testid={`dashboard-visual-widget-value-${widget.id}`}
+                        x={x + 8}
+                        y={y + Math.max(6, (height - fontSize) / 2)}
+                        width={Math.max(0, width - 16)}
+                        height={Math.max(0, height - 8)}
+                        text={actualText}
+                        fontSize={fontSize}
                         fill={textFill}
                         listening={false}
                       />
@@ -1295,6 +1456,87 @@ export function DashboardVisualSurface({
                 height: `${anchor.height}px`,
               }}
             />
+          )
+        })}
+        {commandNumberInputAnchors.map((anchor) => {
+          const hasDraft = Object.prototype.hasOwnProperty.call(
+            draftNumberInputValuesByWidgetId,
+            anchor.widgetId,
+          )
+          const value =
+            anchor.canCommit && !anchor.disabled && hasDraft
+              ? draftNumberInputValuesByWidgetId[anchor.widgetId]
+              : String(anchor.value)
+
+          return (
+            <form
+              key={anchor.widgetId}
+              noValidate
+              onSubmit={(event) => {
+                event.preventDefault()
+                commitNumberInputValue(anchor)
+              }}
+              className="pointer-events-auto absolute flex items-center gap-1"
+              style={{
+                left: `${anchor.left}px`,
+                top: `${anchor.top}px`,
+                width: `${anchor.width}px`,
+                height: `${anchor.height}px`,
+              }}
+            >
+              <input
+                type="number"
+                aria-label={`Команда-ввод ${anchor.widgetId}`}
+                data-testid={`dashboard-command-number-input-${anchor.widgetId}`}
+                data-command-availability={anchor.availabilityReason}
+                data-command-executable={anchor.canCommit ? 'true' : 'false'}
+                min={anchor.min}
+                max={anchor.max}
+                step={anchor.step}
+                value={value}
+                disabled={anchor.disabled}
+                onChange={(event) => {
+                  if (anchor.disabled || !anchor.canCommit) {
+                    return
+                  }
+
+                  const nextValue = event.currentTarget.value
+                  setDraftNumberInputValuesByWidgetId((previous) => ({
+                    ...previous,
+                    [anchor.widgetId]: nextValue,
+                  }))
+                }}
+                onKeyDown={(event) => {
+                  if (event.key === 'Enter') {
+                    event.preventDefault()
+                    commitNumberInputValue(anchor, event.currentTarget.value)
+                    return
+                  }
+
+                  if (event.key === 'Escape') {
+                    clearDraftNumberInputValue(anchor.widgetId)
+                  }
+                }}
+                className={`h-full min-w-0 flex-1 rounded px-2 text-xs outline-none transition-colors disabled:cursor-not-allowed ${
+                  hasDraft
+                    ? 'border border-[#38bdf8] bg-[#0f172a]/95 text-[#f8fafc]'
+                    : 'bg-transparent text-transparent focus:border focus:border-[#38bdf8] focus:bg-[#0f172a]/95 focus:text-[#f8fafc]'
+                }`}
+              />
+              {anchor.canCommit && (
+                <button
+                  type="submit"
+                  aria-label={`Подтвердить ввод ${anchor.widgetId}`}
+                  data-testid={`dashboard-command-number-submit-${anchor.widgetId}`}
+                  disabled={anchor.disabled}
+                  className={`h-full shrink-0 rounded border border-[#38bdf8]/70 bg-[#0284c7] px-2 text-xs font-medium text-white transition-opacity disabled:cursor-not-allowed disabled:opacity-50 ${
+                    hasDraft ? 'opacity-100' : 'opacity-0 focus:opacity-100 hover:opacity-100'
+                  }`}
+                >
+                  OK
+                </button>
+              )}
+            </form>
           )
         })}
         {commandStateAnchors.map((anchor) => (

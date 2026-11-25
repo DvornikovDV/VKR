@@ -995,3 +995,299 @@ describe('DashboardVisualSurface command suppression', () => {
     expect(onCommandCommit).not.toHaveBeenCalled()
   })
 })
+
+describe('DashboardVisualSurface number-input runtime (T005)', () => {
+  const numberInputWidget = {
+    id: 'widget-command-number-input',
+    type: 'number-input',
+    imageId: 'image-boiler',
+    x: 96,
+    y: 200,
+    width: 140,
+    height: 40,
+    relativeX: 0.16,
+    relativeY: 0.76,
+    fontSize: 16,
+    color: '#f8fafc',
+    backgroundColor: '#0f172a',
+    borderColor: '#38bdf8',
+    min: 0,
+    max: 100,
+    step: 0.5,
+    currentValue: 25,
+  }
+
+  function setupNumberInputDashboard(overrides?: {
+    commandAvailability?: 'available' | 'missing-catalog'
+  }) {
+    const diagramId = 'diagram-number-input-visual'
+    const edgeId = 'edge-visual-1'
+    const commandRequests: Array<{ edgeId: string; body: unknown }> = []
+    let releaseCommand: (() => void) | null = null
+
+    const fixtures = createDashboardVisualRestFixtures()
+    const numberInputDiagram = {
+      ...dashboardVisualDiagram,
+      _id: diagramId,
+      layout: {
+        ...dashboardVisualLayout,
+        widgets: [...(dashboardVisualLayout.widgets ?? []), numberInputWidget],
+      },
+    }
+    const numberInputBindingProfile = {
+      _id: 'binding-number-input-visual',
+      diagramId,
+      edgeServerId: edgeId,
+      widgetBindings: [
+        { widgetId: 'widget-temperature', deviceId: 'boiler-1', metric: 'temperature' },
+        { widgetId: 'widget-command-number-input', deviceId: 'boiler-1', metric: 'targetTemp' },
+      ],
+      commandBindings: [
+        { widgetId: 'widget-command-number-input', deviceId: 'boiler-1', commandType: 'set_number' as const },
+      ],
+    }
+
+    server.use(
+      ...createDashboardApiHandlers({
+        ...fixtures,
+        diagramsById: {
+          [diagramId]: numberInputDiagram,
+        },
+        bindingProfilesByDiagramId: {
+          [diagramId]: [numberInputBindingProfile],
+        },
+      }),
+      http.get('/api/edge-servers/edge-visual-1/catalog', () =>
+        HttpResponse.json({
+          status: 'success',
+          data: {
+            ...dashboardVisualCatalog,
+            telemetry: [
+              ...dashboardVisualCatalog.telemetry,
+              { deviceId: 'boiler-1', metric: 'targetTemp', valueType: 'number', label: 'boiler-1.targetTemp' },
+            ],
+            commands:
+              overrides?.commandAvailability === 'missing-catalog'
+                ? []
+                : [
+                    ...dashboardVisualCatalog.commands,
+                    {
+                      deviceId: 'boiler-1',
+                      commandType: 'set_number',
+                      valueType: 'number',
+                      min: 10,
+                      max: 90,
+                      reportedMetric: 'targetTemp',
+                      label: 'boiler-1.targetTemp',
+                    },
+                  ],
+          },
+        }),
+      ),
+      http.post('/api/edge-servers/:edgeId/commands', async ({ params, request }) => {
+        commandRequests.push({
+          edgeId: String(params.edgeId),
+          body: await request.json(),
+        })
+
+        return new Promise((resolve) => {
+          releaseCommand = () =>
+            resolve(
+              HttpResponse.json({
+                status: 'success',
+                data: {
+                  requestId: `command-number-input-${commandRequests.length}`,
+                  commandStatus: 'confirmed',
+                  completedAt: '2026-05-07T02:00:00.000Z',
+                },
+              }),
+            )
+        })
+      }),
+    )
+
+    mount(`/hub/dashboard?diagramId=${diagramId}&edgeId=${edgeId}`)
+
+    return {
+      commandRequests,
+      confirmNextCommand: () => releaseCommand?.(),
+    }
+  }
+
+  it('renders number-input shell/text, protects draft from telemetry, and dispatches single clamped set_number command on Enter', async () => {
+    const { commandRequests, confirmNextCommand } = setupNumberInputDashboard()
+
+    await waitFor(() => {
+      expect(runtimeHarness.getLastSubscribePayload()).toEqual({ edgeId: 'edge-visual-1' })
+    })
+
+    expect(await screen.findByTestId('dashboard-visual-surface')).toBeInTheDocument()
+
+    const widgetGroup = screen.getByTestId('dashboard-visual-widget-widget-command-number-input')
+    const widgetShell = screen.getByTestId('dashboard-visual-widget-shell-widget-command-number-input')
+    const widgetValue = screen.getByTestId('dashboard-visual-widget-value-widget-command-number-input')
+
+    expect(widgetGroup).toContainElement(widgetShell)
+    expect(widgetShell).toHaveAttribute('data-x', '96')
+    expect(widgetShell).toHaveAttribute('data-y', '200')
+    expect(widgetShell).toHaveAttribute('data-width', '140')
+    expect(widgetShell).toHaveAttribute('data-height', '40')
+    expect(screen.queryByTestId('dashboard-visual-widget-readonly-widget-command-number-input')).not.toBeInTheDocument()
+    expect(widgetValue).toHaveTextContent('25')
+
+    act(() => {
+      runtimeHarness.emitTelemetry(
+        createDashboardTelemetryEventFixture({
+          edgeId: 'edge-visual-1',
+          readings: [
+            {
+              deviceId: 'boiler-1',
+              metric: 'targetTemp',
+              last: 42.5,
+              ts: 1763895000001,
+            },
+          ],
+          serverTs: 1763895000500,
+        }),
+      )
+    })
+
+    expect(widgetValue).toHaveTextContent('42.5')
+
+    const numberInput = await screen.findByRole('spinbutton', {
+      name: 'Команда-ввод widget-command-number-input',
+    })
+    expect(numberInput).toBeEnabled()
+    expect(numberInput).toHaveAttribute('data-command-executable', 'true')
+    expect(numberInput).toHaveAttribute('data-command-availability', 'available')
+    expect(numberInput).toHaveAttribute('min', '10')
+    expect(numberInput).toHaveAttribute('max', '90')
+    expect(numberInput).toHaveAttribute('step', '0.5')
+    expect(numberInput).toHaveValue(42.5)
+
+    // Keystrokes update draft only and MUST NOT dispatch HTTP commands
+    fireEvent.change(numberInput, { target: { value: '6' } })
+    fireEvent.change(numberInput, { target: { value: '63.5' } })
+    expect(numberInput).toHaveValue(63.5)
+    expect(commandRequests).toEqual([])
+
+    // Incoming background telemetry MUST NOT overwrite active uncommitted draft
+    act(() => {
+      runtimeHarness.emitTelemetry(
+        createDashboardTelemetryEventFixture({
+          edgeId: 'edge-visual-1',
+          readings: [
+            {
+              deviceId: 'boiler-1',
+              metric: 'targetTemp',
+              last: 47,
+              ts: 1763895000002,
+            },
+          ],
+          serverTs: 1763895000600,
+        }),
+      )
+    })
+
+    expect(widgetValue).toHaveTextContent('47')
+    expect(numberInput).toHaveValue(63.5)
+    expect(commandRequests).toEqual([])
+
+    // Commit via Enter key dispatches exactly one POST with set_number
+    fireEvent.keyDown(numberInput, { key: 'Enter' })
+
+    await waitFor(() => {
+      expect(commandRequests).toHaveLength(1)
+    })
+    expect(commandRequests[0]).toEqual({
+      edgeId: 'edge-visual-1',
+      body: {
+        deviceId: 'boiler-1',
+        commandType: 'set_number',
+        payload: { value: 63.5 },
+      },
+    })
+    expect(screen.getByTestId('dashboard-command-state-widget-command-number-input')).toHaveTextContent(
+      'pending',
+    )
+    expect(numberInput).toBeDisabled()
+    // Telemetry authority: canvas text must NOT optimistically mutate to 63.5
+    expect(widgetValue).toHaveTextContent('47')
+
+    await act(async () => {
+      confirmNextCommand()
+    })
+
+    act(() => {
+      runtimeHarness.emitTelemetry(
+        createDashboardTelemetryEventFixture({
+          edgeId: 'edge-visual-1',
+          readings: [
+            {
+              deviceId: 'boiler-1',
+              metric: 'targetTemp',
+              last: 63.5,
+              ts: 1763895000003,
+            },
+          ],
+          serverTs: 1763895000700,
+        }),
+      )
+    })
+
+    await waitFor(() => {
+      expect(numberInput).toBeEnabled()
+      expect(numberInput).toHaveValue(63.5)
+      expect(widgetValue).toHaveTextContent('63.5')
+    })
+
+    // Out-of-range value clamps to [min, max] on submit button click
+    fireEvent.change(numberInput, { target: { value: '120' } })
+    const submitButton = screen.getByRole('button', {
+      name: 'Подтвердить ввод widget-command-number-input',
+    })
+    await userEvent.setup().click(submitButton)
+
+    await waitFor(() => {
+      expect(commandRequests).toHaveLength(2)
+    })
+    expect(commandRequests[1]).toEqual({
+      edgeId: 'edge-visual-1',
+      body: {
+        deviceId: 'boiler-1',
+        commandType: 'set_number',
+        payload: { value: 90 },
+      },
+    })
+    expect(widgetValue).toHaveTextContent('63.5')
+
+    await act(async () => {
+      confirmNextCommand()
+    })
+  })
+
+  it('suppresses number-input command commit when catalog capability is unavailable', async () => {
+    const { commandRequests } = setupNumberInputDashboard({ commandAvailability: 'missing-catalog' })
+
+    await waitFor(() => {
+      expect(runtimeHarness.getLastSubscribePayload()).toEqual({ edgeId: 'edge-visual-1' })
+    })
+
+    expect(await screen.findByTestId('dashboard-visual-surface')).toBeInTheDocument()
+
+    const numberInput = await screen.findByRole('spinbutton', {
+      name: 'Команда-ввод widget-command-number-input',
+    })
+    expect(numberInput).toBeDisabled()
+    expect(numberInput).toHaveAttribute('data-command-executable', 'false')
+    expect(numberInput).toHaveAttribute('data-command-availability', 'missing-catalog-command')
+
+    fireEvent.change(numberInput, { target: { value: '55' } })
+    fireEvent.keyDown(numberInput, { key: 'Enter' })
+
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 50))
+    })
+    expect(commandRequests).toEqual([])
+  })
+})
