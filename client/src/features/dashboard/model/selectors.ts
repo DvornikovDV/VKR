@@ -28,12 +28,14 @@ export const SUPPORTED_DASHBOARD_WIDGET_TYPES = new Set<string>([
   'toggle',
   'slider',
   'button',
+  'number-input',
 ])
 
 const COMMAND_TYPES_BY_WIDGET_TYPE: Record<string, DashboardCommandType[]> = {
   toggle: ['set_bool'],
   slider: ['set_number'],
   button: ['set_bool', 'set_number'],
+  'number-input': ['set_number'],
 }
 
 function isWidgetCommandTypeCompatible(
@@ -139,6 +141,24 @@ function projectSliderValue(value: DashboardRuntimeValue): number | null {
   return null
 }
 
+function projectNumberInputValue(value: DashboardRuntimeValue): number | null {
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
+
+  if (typeof value === 'string') {
+    const trimmed = value.trim()
+    if (!trimmed) {
+      return null
+    }
+
+    const parsed = Number(trimmed)
+    return Number.isFinite(parsed) ? parsed : null
+  }
+
+  return null
+}
+
 function selectSavedUnitLabel(widget: DashboardWidget): string | null {
   if (typeof widget.unit !== 'string') {
     return null
@@ -169,6 +189,24 @@ function selectPendingWidgetValue(widget: DashboardWidget): DashboardRuntimeValu
     }
 
     return null
+  }
+
+  if (widgetType === 'number-input') {
+    if (isSupportedRuntimeValue(widget.currentValue)) {
+      const projected = projectDashboardWidgetValue(widgetType, widget.currentValue)
+      if (projected !== null) {
+        return projected
+      }
+    }
+
+    if (isSupportedRuntimeValue(widget.min)) {
+      const projectedMin = projectDashboardWidgetValue(widgetType, widget.min)
+      if (projectedMin !== null) {
+        return projectedMin
+      }
+    }
+
+    return 0
   }
 
   if (widgetType === 'label') {
@@ -303,6 +341,10 @@ export function projectDashboardWidgetValue(
 
   if (widgetType === 'slider') {
     return projectSliderValue(value)
+  }
+
+  if (widgetType === 'number-input') {
+    return projectNumberInputValue(value)
   }
 
   return value

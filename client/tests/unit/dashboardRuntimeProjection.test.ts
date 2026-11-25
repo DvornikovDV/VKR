@@ -1,7 +1,10 @@
 import { describe, expect, it } from 'vitest'
 import {
+  SUPPORTED_DASHBOARD_WIDGET_TYPES,
   createDashboardBindingKey,
   mergeTelemetryReadingsByBindingKey,
+  projectDashboardWidgetValue,
+  selectDashboardCommandRuntimeProjection,
   selectDashboardRuntimeProjection,
 } from '@/features/dashboard/model/selectors'
 import { normalizeDashboardBindingProfile } from '@/shared/api/bindings'
@@ -795,3 +798,208 @@ describe('dashboard command runtime projection (T006-T010)', () => {
     })
   })
 })
+
+describe('number-input runtime projection and set_number command projection (T004)', () => {
+  const numberInputDiagram: DashboardDiagramDocument = {
+    _id: 'diagram-number-input-1',
+    name: 'Number Input Runtime',
+    layout: {
+      widgets: [
+        {
+          id: 'input-target',
+          type: 'number-input',
+          min: 0,
+          max: 100,
+          step: 0.5,
+          currentValue: 12.5,
+        },
+        {
+          id: 'input-legacy',
+          type: 'number-input',
+          min: 5,
+          max: 50,
+          step: 1,
+        },
+      ],
+    },
+  }
+
+  const numberInputProfile: DashboardBindingProfile = {
+    _id: 'binding-number-input-1',
+    diagramId: numberInputDiagram._id,
+    edgeServerId: 'edge-1',
+    widgetBindings: [
+      { widgetId: 'input-target', deviceId: 'pump-1', metric: 'targetSpeed' },
+    ],
+    commandBindings: [
+      { widgetId: 'input-target', deviceId: 'pump-1', commandType: 'set_number' },
+    ],
+  }
+
+  const numberInputCatalog: DashboardCommandCatalog = {
+    edgeServerId: 'edge-1',
+    telemetry: [
+      { deviceId: 'pump-1', metric: 'targetSpeed', valueType: 'number', label: 'Speed target' },
+    ],
+    commands: [
+      {
+        deviceId: 'pump-1',
+        commandType: 'set_number',
+        valueType: 'number',
+        min: 0,
+        max: 100,
+        reportedMetric: 'targetSpeed',
+        label: 'Set speed target',
+      },
+    ],
+  }
+
+  it('includes number-input in SUPPORTED_DASHBOARD_WIDGET_TYPES', () => {
+    expect(SUPPORTED_DASHBOARD_WIDGET_TYPES.has('number-input')).toBe(true)
+  })
+
+  it('projects finite numbers and parses numeric strings in projectDashboardWidgetValue, returning null for non-numeric values', () => {
+    expect(projectDashboardWidgetValue('number-input', 42)).toBe(42)
+    expect(projectDashboardWidgetValue('number-input', -10.5)).toBe(-10.5)
+    expect(projectDashboardWidgetValue('number-input', 0)).toBe(0)
+    expect(projectDashboardWidgetValue('number-input', '100')).toBe(100)
+    expect(projectDashboardWidgetValue('number-input', ' -3.14 ')).toBe(-3.14)
+    expect(projectDashboardWidgetValue('number-input', '0')).toBe(0)
+
+    expect(projectDashboardWidgetValue('number-input', null)).toBe(null)
+    expect(projectDashboardWidgetValue('number-input', true)).toBe(null)
+    expect(projectDashboardWidgetValue('number-input', false)).toBe(null)
+    expect(projectDashboardWidgetValue('number-input', 'invalid')).toBe(null)
+    expect(projectDashboardWidgetValue('number-input', '   ')).toBe(null)
+    expect(projectDashboardWidgetValue('number-input', NaN)).toBe(null)
+    expect(projectDashboardWidgetValue('number-input', Infinity)).toBe(null)
+  })
+
+  it('projects number-input telemetry value from reported metrics when bound', () => {
+    const metricMap = mergeTelemetryReadingsByBindingKey({}, [
+      { deviceId: 'pump-1', metric: 'targetSpeed', last: 48.5, ts: 1763895000000 },
+    ])
+
+    const projection = selectDashboardRuntimeProjection(
+      numberInputDiagram,
+      numberInputProfile,
+      metricMap,
+      numberInputCatalog,
+    )
+
+    const targetWidget = projection.widgets.find((item) => item.widgetId === 'input-target')
+    expect(projection.widgetValueById['input-target']).toBe(48.5)
+    expect(targetWidget).toMatchObject({
+      widgetId: 'input-target',
+      widgetType: 'number-input',
+      isBound: true,
+      isSupported: true,
+      value: 48.5,
+      visualValue: '48.5',
+      valueState: 'live',
+    })
+  })
+
+  it('provides non-null pending fallback value in selectPendingWidgetValue from currentValue or min', () => {
+    const projection = selectDashboardRuntimeProjection(
+      numberInputDiagram,
+      { ...numberInputProfile, widgetBindings: [] },
+      {},
+      numberInputCatalog,
+    )
+
+    const targetWidget = projection.widgets.find((item) => item.widgetId === 'input-target')
+    const legacyWidget = projection.widgets.find((item) => item.widgetId === 'input-legacy')
+
+    expect(targetWidget).toMatchObject({
+      widgetId: 'input-target',
+      widgetType: 'number-input',
+      isBound: false,
+      isSupported: true,
+      value: 12.5,
+      visualValue: '12.5',
+      valueState: 'pending',
+    })
+
+    expect(legacyWidget).toMatchObject({
+      widgetId: 'input-legacy',
+      widgetType: 'number-input',
+      isBound: false,
+      isSupported: true,
+      value: 5,
+      visualValue: '5',
+      valueState: 'pending',
+    })
+  })
+
+  it('projects isExecutable: true for number-input with compatible set_number command binding and matching catalog command', () => {
+    const projection = selectDashboardRuntimeProjection(
+      numberInputDiagram,
+      numberInputProfile,
+      {},
+      numberInputCatalog,
+    )
+
+    expect(projection.commandAvailabilityByWidgetId['input-target']).toMatchObject({
+      widgetId: 'input-target',
+      widgetType: 'number-input',
+      isExecutable: true,
+      reason: 'available',
+      commandType: 'set_number',
+      reportedWidgetBinding: expect.objectContaining({
+        widgetId: 'input-target',
+        deviceId: 'pump-1',
+        metric: 'targetSpeed',
+      }),
+      catalogCommand: expect.objectContaining({
+        commandType: 'set_number',
+        reportedMetric: 'targetSpeed',
+      }),
+    })
+  })
+
+  it('suppresses number-input command when command type is incompatible with set_number', () => {
+    const incompatibleProfile: DashboardBindingProfile = {
+      ...numberInputProfile,
+      commandBindings: [
+        { widgetId: 'input-target', deviceId: 'pump-1', commandType: 'set_bool' },
+      ],
+    }
+
+    const projection = selectDashboardRuntimeProjection(
+      numberInputDiagram,
+      incompatibleProfile,
+      {},
+      numberInputCatalog,
+    )
+
+    expect(projection.commandAvailabilityByWidgetId['input-target']).toMatchObject({
+      isExecutable: false,
+      reason: 'incompatible-widget-command',
+      commandType: 'set_bool',
+    })
+  })
+
+  it('suppresses number-input command when reported telemetry binding does not match catalog reportedMetric', () => {
+    const mismatchProfile: DashboardBindingProfile = {
+      ...numberInputProfile,
+      widgetBindings: [
+        { widgetId: 'input-target', deviceId: 'pump-1', metric: 'otherMetric' },
+      ],
+    }
+
+    const projection = selectDashboardRuntimeProjection(
+      numberInputDiagram,
+      mismatchProfile,
+      {},
+      numberInputCatalog,
+    )
+
+    expect(projection.commandAvailabilityByWidgetId['input-target']).toMatchObject({
+      isExecutable: false,
+      reason: 'missing-reported-widget-binding',
+      commandType: 'set_number',
+    })
+  })
+})
+
