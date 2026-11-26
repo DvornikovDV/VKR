@@ -98,11 +98,28 @@ export async function authenticatePersistentEdgeRuntime(
 
     if (payload.sessionToken) {
         try {
-            const decoded = jwt.verify(payload.sessionToken, ENV.JWT_SECRET) as { edgeId: string };
-            if (decoded.edgeId !== payload.edgeId) {
+            const decoded = jwt.verify(payload.sessionToken, ENV.JWT_SECRET) as {
+                edgeId?: unknown;
+                tokenType?: unknown;
+                credentialVersion?: unknown;
+            };
+            if (
+                typeof decoded !== 'object' ||
+                decoded === null ||
+                decoded.edgeId !== payload.edgeId ||
+                decoded.tokenType !== 'edge_session'
+            ) {
                 return { ok: false, code: 'invalid_credential' };
             }
-            
+
+            if (
+                decoded.credentialVersion !== undefined &&
+                (typeof decoded.credentialVersion !== 'number' ||
+                    decoded.credentialVersion !== edge.persistentCredential?.version)
+            ) {
+                return { ok: false, code: 'invalid_credential' };
+            }
+
             return {
                 ok: true,
                 context: {
