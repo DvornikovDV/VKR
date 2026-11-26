@@ -1,10 +1,10 @@
 import { type Response } from 'express';
 import { type AuthRequest } from './middlewares/auth.middleware';
 import { edgeConfigurationsService } from '../services/edge-configurations.service';
-import { ENV } from '../config/env';
 import crypto from 'crypto';
 import { generateEdgeSessionToken } from '../services/edge-lifecycle.domain';
 import { EdgeServer } from '../models/EdgeServer';
+import { applyEdgeConfigToSupervisor } from '../services/supervisor-client.service';
 
 export class EdgeConfigurationsController {
     static async submitConfiguration(req: AuthRequest, res: Response): Promise<void> {
@@ -33,45 +33,16 @@ export class EdgeConfigurationsController {
             const edgeServer = await EdgeServer.findById(edgeId).select('pollingEnabled').lean().exec();
             const pollingEnabled = edgeServer?.pollingEnabled !== false;
 
-            // Send configuration to Edge Supervisor via HTTP
-            let supervisorResponse: globalThis.Response;
-            try {
-                const controllerUrl = `${ENV.SUPERVISOR_INTERNAL_URL}/api/internal/supervisor/apply/${edgeId}`;
-                supervisorResponse = await fetch(controllerUrl, {
-                    method: 'POST',
-                    headers: {
-                        'Content-Type': 'application/x-yaml',
-                        'Authorization': `Bearer ${ENV.INFRA_TOKEN || ''}`,
-                        'X-Session-Token': generateEdgeSessionToken(edgeId, '30d'),
-                        'X-Polling-Enabled': pollingEnabled ? 'true' : 'false',
-                    },
-                    body: yamlPayload,
-                });
-            } catch (fetchErr) {
-                console.error(`[edge-config] Failed to reach Supervisor for edge ${edgeId}:`, fetchErr);
-                res.status(503).json({ error: 'Edge Supervisor is unreachable' });
-                return;
-            }
+            // Send configuration to Edge Supervisor via shared HTTP client
+            const supervisorResult = await applyEdgeConfigToSupervisor({
+                edgeId,
+                yamlPayload,
+                sessionToken: generateEdgeSessionToken(edgeId, '30d'),
+                pollingEnabled,
+            });
 
-            if (!supervisorResponse.ok) {
-                const bodyText = await supervisorResponse.text();
-                let errorDetails = 'Supervisor validation failed';
-                
-                if (bodyText && bodyText.trim() !== '') {
-                    errorDetails = bodyText.trim();
-                    try {
-                        const errorJson = JSON.parse(bodyText);
-                        if (errorJson && typeof errorJson === 'object' && 'error' in errorJson) {
-                            errorDetails = String(errorJson.error);
-                        }
-                    } catch {
-                        // Fallback to plain text which is already set
-                    }
-                }
-                
-                // console.error(`[edge-config] Validation failed for edge ${edgeId}:`, errorDetails);
-                
-                res.status(supervisorResponse.status).json({ error: errorDetails });
+            if (!supervisorResult.ok) {
+                res.status(supervisorResult.status).json({ error: supervisorResult.error });
                 return;
             }
 
