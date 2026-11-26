@@ -99,7 +99,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 			return
 		}
 
-		if _, err := edgeconfig.ValidateConfig(body); err != nil {
+		if _, err := edgeconfig.ValidateBusinessConfig(body); err != nil {
 			http.Error(w, err.Error(), http.StatusBadRequest)
 			return
 		}

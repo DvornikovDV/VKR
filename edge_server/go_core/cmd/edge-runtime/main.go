@@ -19,6 +19,27 @@ import (
 	"edge_server/go_core/internal/supervisor"
 )
 
+const (
+	supervisorCloudNamespace    = "/edge"
+	supervisorConnectTimeout    = 10 * time.Second
+	supervisorReconnectBaseMs   = 1000
+	supervisorReconnectMaxMs    = 30000
+	supervisorReconnectAttempts = 0
+)
+
+type supervisorTransportFactory func(cloud.WebSocketTransportConfig) (cloud.Transport, error)
+
+type supervisorProcessLauncher func(
+	ctx context.Context,
+	edgeID string,
+	cfg config.BusinessConfig,
+	reconnectCfg config.ReconnectConfig,
+	configRevision string,
+	transport cloud.Transport,
+	sessionToken string,
+	pollingEnabled bool,
+) (*runtimeapp.Process, error)
+
 func main() {
 	interactive := cliinput.IsInteractive(os.Stdin)
 	configPathFlag := flag.String("config", "", "Path to operator-provided runtime config YAML")
@@ -41,33 +62,7 @@ func main() {
 		defer stop()
 
 		cloudClient := supervisor.NewHTTPCloudClient(cloudURL)
-
-		spawner := func(spawnCtx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
-			validated, err := edgeconfig.ValidateConfig(cfgRaw)
-			if err != nil {
-				return nil, fmt.Errorf("validate config: %w", err)
-			}
-			cfg := validated.Config
-			transport, err := cloud.NewWebSocketTransport(buildWebSocketTransportConfig(cfg))
-			if err != nil {
-				return nil, fmt.Errorf("setup transport: %w", err)
-			}
-
-			appCtx, appCancel := context.WithCancel(spawnCtx)
-			process, err := runtimeapp.New(appCtx, cfg, "", validated.Revision, transport, sessionToken, pollingEnabled)
-			if err != nil {
-				appCancel()
-				return nil, fmt.Errorf("setup runtime app: %w", err)
-			}
-
-			go func() {
-				if err := process.Runner.Run(appCtx); err != nil {
-					fmt.Fprintf(os.Stderr, "runtimeapp for edgeId %q failed: %v\n", edgeID, err)
-				}
-			}()
-
-			return appCancel, nil
-		}
+		spawner := newSupervisorSpawner(cloudURL)
 
 		sup := supervisor.New(cloudClient, vpsNodeID, infraToken, spawner)
 		if err := sup.Start(ctx); err != nil {
@@ -142,6 +137,74 @@ func buildWebSocketTransportConfig(cfg config.Config) cloud.WebSocketTransportCo
 		CloudURL:       cfg.Cloud.URL,
 		Namespace:      cfg.Cloud.Namespace,
 		ConnectTimeout: time.Duration(cfg.Cloud.ConnectTimeoutMs) * time.Millisecond,
+	}
+}
+
+func buildSupervisorWebSocketTransportConfig(cloudURL string) cloud.WebSocketTransportConfig {
+	return cloud.WebSocketTransportConfig{
+		CloudURL:       strings.TrimSpace(cloudURL),
+		Namespace:      supervisorCloudNamespace,
+		ConnectTimeout: supervisorConnectTimeout,
+	}
+}
+
+func supervisorReconnectConfig() config.ReconnectConfig {
+	return config.ReconnectConfig{
+		BaseDelayMs: supervisorReconnectBaseMs,
+		MaxDelayMs:  supervisorReconnectMaxMs,
+		MaxAttempts: supervisorReconnectAttempts,
+	}
+}
+
+func newSupervisorSpawner(cloudURL string) supervisor.ProcessSpawner {
+	return newSupervisorSpawnerWithDeps(
+		cloudURL,
+		func(cfg cloud.WebSocketTransportConfig) (cloud.Transport, error) {
+			return cloud.NewWebSocketTransport(cfg)
+		},
+		runtimeapp.NewManaged,
+	)
+}
+
+func newSupervisorSpawnerWithDeps(
+	cloudURL string,
+	newTransport supervisorTransportFactory,
+	launchProcess supervisorProcessLauncher,
+) supervisor.ProcessSpawner {
+	return func(spawnCtx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
+		validated, err := edgeconfig.ValidateBusinessConfig(cfgRaw)
+		if err != nil {
+			return nil, fmt.Errorf("validate config: %w", err)
+		}
+
+		transport, err := newTransport(buildSupervisorWebSocketTransportConfig(cloudURL))
+		if err != nil {
+			return nil, fmt.Errorf("setup transport: %w", err)
+		}
+
+		appCtx, appCancel := context.WithCancel(spawnCtx)
+		process, err := launchProcess(
+			appCtx,
+			edgeID,
+			validated.Config,
+			supervisorReconnectConfig(),
+			validated.Revision,
+			transport,
+			sessionToken,
+			pollingEnabled,
+		)
+		if err != nil {
+			appCancel()
+			return nil, fmt.Errorf("setup runtime app: %w", err)
+		}
+
+		go func() {
+			if err := process.Runner.Run(appCtx); err != nil {
+				fmt.Fprintf(os.Stderr, "runtimeapp for edgeId %q failed: %v\n", edgeID, err)
+			}
+		}()
+
+		return appCancel, nil
 	}
 }
 

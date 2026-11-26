@@ -2,10 +2,11 @@ package supervisor_test
 
 import (
 	"context"
-	"encoding/json"
+	"errors"
 	"io"
 	"net/http"
 	"os"
+	"path/filepath"
 	"strings"
 	"sync"
 	"testing"
@@ -15,16 +16,18 @@ import (
 
 	"edge_server/go_core/internal/cloud"
 	"edge_server/go_core/internal/config"
+	"edge_server/go_core/internal/edgeconfig"
 	"edge_server/go_core/internal/runtimeapp"
 	"edge_server/go_core/internal/source"
 	"edge_server/go_core/internal/supervisor"
 )
 
 type mockTransport struct {
-	mu        sync.Mutex
-	telemetry []cloud.TelemetryReading
-	edgeID    string
-	onConnect func() error
+	mu            sync.Mutex
+	telemetry     []cloud.TelemetryReading
+	connectEdgeID string
+	edgeID        string
+	onConnect     func() error
 }
 
 func (m *mockTransport) Emit(event string, payload any) error {
@@ -40,6 +43,7 @@ func (m *mockTransport) Emit(event string, payload any) error {
 
 func (m *mockTransport) Connect(ctx context.Context, auth cloud.HandshakeAuth) error {
 	m.mu.Lock()
+	m.connectEdgeID = auth.EdgeID
 	cb := m.onConnect
 	m.mu.Unlock()
 	if cb != nil {
@@ -101,25 +105,19 @@ func (m *mockCloudClient) FetchConfigs(ctx context.Context, vpsNodeID string, in
 }
 
 func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
+	workDir := t.TempDir()
+	t.Chdir(workDir)
+
 	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
 	defer cancel()
 
-	cfg1 := config.Config{
-		Runtime: config.RuntimeConfig{
-			EdgeID:   "edge-1",
-			StateDir: t.TempDir(),
-		},
-		Cloud: config.CloudConfig{
-			URL:       "http://mock",
-			Namespace: "/edge",
-			Reconnect: config.ReconnectConfig{
-				BaseDelayMs: 100,
-				MaxDelayMs:  1000,
-			},
-		},
+	cfg1 := config.BusinessConfig{
 		Batch: config.BatchConfig{
 			IntervalMs:  10,
 			MaxReadings: 100,
+		},
+		Logging: config.LoggingConfig{
+			Level: "info",
 		},
 		Sources: []config.PollingSourceDefinition{
 			{
@@ -138,22 +136,13 @@ func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
 			},
 		},
 	}
-	cfg2 := config.Config{
-		Runtime: config.RuntimeConfig{
-			EdgeID:   "edge-2",
-			StateDir: t.TempDir(),
-		},
-		Cloud: config.CloudConfig{
-			URL:       "http://mock",
-			Namespace: "/edge",
-			Reconnect: config.ReconnectConfig{
-				BaseDelayMs: 100,
-				MaxDelayMs:  1000,
-			},
-		},
+	cfg2 := config.BusinessConfig{
 		Batch: config.BatchConfig{
 			IntervalMs:  10,
 			MaxReadings: 100,
+		},
+		Logging: config.LoggingConfig{
+			Level: "info",
 		},
 		Sources: []config.PollingSourceDefinition{
 			{
@@ -173,8 +162,14 @@ func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
 		},
 	}
 
-	cfgRaw1, _ := json.Marshal(cfg1)
-	cfgRaw2, _ := json.Marshal(cfg2)
+	cfgRaw1, err := yaml.Marshal(cfg1)
+	if err != nil {
+		t.Fatalf("Failed to marshal business cfg1: %v", err)
+	}
+	cfgRaw2, err := yaml.Marshal(cfg2)
+	if err != nil {
+		t.Fatalf("Failed to marshal business cfg2: %v", err)
+	}
 
 	cloudResp := &supervisor.NodeConfigsResponseDTO{
 		Configs: []supervisor.EdgeConfigDTO{
@@ -194,8 +189,8 @@ func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
 	}
 
 	spawner := func(ctx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
-		var cfg config.Config
-		if err := json.Unmarshal(cfgRaw, &cfg); err != nil {
+		validated, err := edgeconfig.ValidateBusinessConfig(cfgRaw)
+		if err != nil {
 			return nil, err
 		}
 
@@ -211,7 +206,12 @@ func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
 		}
 
 		appCtx, appCancel := context.WithCancel(ctx)
-		process, err := runtimeapp.NewWithSourceFactoriesForTest(appCtx, cfg, "", "", tr, mockFactories, sessionToken, true)
+		reconnectCfg := config.ReconnectConfig{
+			BaseDelayMs: 100,
+			MaxDelayMs:  1000,
+			MaxAttempts: 0,
+		}
+		process, err := runtimeapp.NewManagedWithSourceFactoriesForTest(appCtx, edgeID, validated.Config, reconnectCfg, validated.Revision, tr, mockFactories, sessionToken, pollingEnabled)
 		if err != nil {
 			appCancel()
 			return nil, err
@@ -223,7 +223,7 @@ func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
 	}
 
 	sup := supervisor.New(mockCloud, "vps-1", "secret", spawner)
-	err := sup.Start(ctx)
+	err = sup.Start(ctx)
 	if err != nil {
 		t.Fatalf("Start failed: %v", err)
 	}
@@ -248,16 +248,35 @@ func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
 
 	sup.Stop()
 
-	// Verify telemetry
+	// Verify Supervisor edgeId binding per context
 	tr1 := transports["edge-1"]
 	tr1.mu.Lock()
+	connectEdge1 := tr1.connectEdgeID
 	count1 := len(tr1.telemetry)
 	tr1.mu.Unlock()
 
 	tr2 := transports["edge-2"]
 	tr2.mu.Lock()
+	connectEdge2 := tr2.connectEdgeID
 	count2 := len(tr2.telemetry)
 	tr2.mu.Unlock()
+
+	if connectEdge1 != "edge-1" {
+		t.Errorf("Expected connect edgeId edge-1, got %q", connectEdge1)
+	}
+	if connectEdge2 != "edge-2" {
+		t.Errorf("Expected connect edgeId edge-2, got %q", connectEdge2)
+	}
+
+	// Verify zero shared disk state files created across contexts
+	for _, dir := range []string{workDir, filepath.Join(workDir, "state")} {
+		for _, fileName := range []string{"runtime-state.json", "status.json", "credential.json"} {
+			path := filepath.Join(dir, fileName)
+			if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+				t.Errorf("Supervisor managed contexts must not create disk state file %s (stat err=%v)", path, statErr)
+			}
+		}
+	}
 
 	if count1 == 0 {
 		t.Errorf("Expected telemetry from edge-1, got none")
@@ -396,23 +415,13 @@ func TestSupervisor_InternalApplyAPI(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 
-	cfg := config.Config{
-		Runtime: config.RuntimeConfig{
-			EdgeID:   "edge-1",
-			StateDir: t.TempDir(),
-		},
-		Cloud: config.CloudConfig{
-			URL:              "http://mock",
-			Namespace:        "/edge",
-			ConnectTimeoutMs: 5000,
-			Reconnect: config.ReconnectConfig{
-				BaseDelayMs: 100,
-				MaxDelayMs:  1000,
-			},
-		},
+	cfg := config.BusinessConfig{
 		Batch: config.BatchConfig{
 			IntervalMs:  10,
 			MaxReadings: 100,
+		},
+		Logging: config.LoggingConfig{
+			Level: "info",
 		},
 		Sources: []config.PollingSourceDefinition{
 			{
@@ -456,7 +465,7 @@ func TestSupervisor_InternalApplyAPI(t *testing.T) {
 	if spawnerCalledCount != 1 {
 		t.Errorf("Expected spawner to be called 1 time, got %d", spawnerCalledCount)
 	}
-	
+
 	if spawnerCancelCalled {
 		t.Logf("Spawner cancel was called")
 	}
@@ -490,28 +499,31 @@ func TestSupervisor_InternalApplyAPI_Negative(t *testing.T) {
 
 	time.Sleep(100 * time.Millisecond)
 
-	t.Run("MissingToken", func(t *testing.T) {
-		cfg := config.Config{
-			Runtime: config.RuntimeConfig{
-				EdgeID:   "edge-1",
-				StateDir: t.TempDir(),
-			},
-			Cloud: config.CloudConfig{
-				URL:              "http://mock",
-				Namespace:        "/edge",
-				ConnectTimeoutMs: 5000,
-				Reconnect: config.ReconnectConfig{
-					BaseDelayMs: 100,
-					MaxDelayMs:  1000,
+	validBusiness := config.BusinessConfig{
+		Batch: config.BatchConfig{
+			IntervalMs:  10,
+			MaxReadings: 100,
+		},
+		Sources: []config.PollingSourceDefinition{
+			{
+				SourceID:       "src-1",
+				AdapterKind:    "mock1",
+				Enabled:        true,
+				PollIntervalMs: 10,
+				Devices: []config.LocalDeviceDefinition{
+					{
+						DeviceID: "dev-1",
+						Metrics: []config.MetricDefinition{
+							{Metric: "val", ValueType: "number"},
+						},
+					},
 				},
 			},
-			Batch: config.BatchConfig{
-				IntervalMs:  10,
-				MaxReadings: 100,
-			},
-			Sources: []config.PollingSourceDefinition{},
-		}
-		cfgRaw, err := yaml.Marshal(cfg)
+		},
+	}
+
+	t.Run("MissingToken", func(t *testing.T) {
+		cfgRaw, err := yaml.Marshal(validBusiness)
 		if err != nil {
 			t.Fatalf("Failed to marshal config: %v", err)
 		}
@@ -550,6 +562,123 @@ func TestSupervisor_InternalApplyAPI_Negative(t *testing.T) {
 		if resp.StatusCode != http.StatusBadRequest {
 			b, _ := io.ReadAll(resp.Body)
 			t.Errorf("Expected status Bad Request, got %d. Body: %s", resp.StatusCode, string(b))
+		}
+	})
+
+	t.Run("RejectsRuntimeSection", func(t *testing.T) {
+		payload := `runtime:
+  edgeId: "edge-1"
+  stateDir: "./state"
+batch:
+  intervalMs: 10
+  maxReadings: 100
+sources:
+  - sourceId: "src-1"
+    adapterKind: "mock1"
+    enabled: true
+    pollIntervalMs: 10
+    devices:
+      - deviceId: "dev-1"
+        metrics:
+          - metric: "val"
+            valueType: "number"
+`
+		req, err := http.NewRequest(http.MethodPost, "http://localhost:18083/api/internal/supervisor/apply/edge-1", strings.NewReader(payload))
+		if err != nil {
+			t.Fatalf("Failed to create request: %v", err)
+		}
+		req.Header.Set("X-Session-Token", "token-1")
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("Failed to make request: %v", err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusBadRequest {
+			b, _ := io.ReadAll(resp.Body)
+			t.Errorf("Expected status Bad Request for runtime section, got %d. Body: %s", resp.StatusCode, string(b))
+		}
+	})
+
+	t.Run("RejectsCloudSection", func(t *testing.T) {
+		payload := `cloud:
+  url: "http://127.0.0.1:4000"
+  namespace: "/edge"
+  connectTimeoutMs: 5000
+  reconnect:
+    baseDelayMs: 100
+    maxDelayMs: 1000
+batch:
+  intervalMs: 10
+  maxReadings: 100
+sources:
+  - sourceId: "src-1"
+    adapterKind: "mock1"
+    enabled: true
+    pollIntervalMs: 10
+    devices:
+      - deviceId: "dev-1"
+        metrics:
+          - metric: "val"
+            valueType: "number"
+`
+		req, err := http.NewRequest(http.MethodPost, "http://localhost:18083/api/internal/supervisor/apply/edge-1", strings.NewReader(payload))
+		if err != nil {
+			t.Fatalf("Failed to create request: %v", err)
+		}
+		req.Header.Set("X-Session-Token", "token-1")
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("Failed to make request: %v", err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusBadRequest {
+			b, _ := io.ReadAll(resp.Body)
+			t.Errorf("Expected status Bad Request for cloud section, got %d. Body: %s", resp.StatusCode, string(b))
+		}
+	})
+
+	t.Run("RejectsLegacyRuntimeAndCloudConfig", func(t *testing.T) {
+		fullCfg := config.Config{
+			Runtime: config.RuntimeConfig{
+				EdgeID:   "edge-1",
+				StateDir: t.TempDir(),
+			},
+			Cloud: config.CloudConfig{
+				URL:              "http://mock",
+				Namespace:        "/edge",
+				ConnectTimeoutMs: 5000,
+				Reconnect: config.ReconnectConfig{
+					BaseDelayMs: 100,
+					MaxDelayMs:  1000,
+				},
+			},
+			Batch:   validBusiness.Batch,
+			Sources: validBusiness.Sources,
+		}
+		cfgRaw, err := yaml.Marshal(fullCfg)
+		if err != nil {
+			t.Fatalf("Failed to marshal full config: %v", err)
+		}
+
+		req, err := http.NewRequest(http.MethodPost, "http://localhost:18083/api/internal/supervisor/apply/edge-1", strings.NewReader(string(cfgRaw)))
+		if err != nil {
+			t.Fatalf("Failed to create request: %v", err)
+		}
+		req.Header.Set("X-Session-Token", "token-1")
+
+		resp, err := http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatalf("Failed to make request: %v", err)
+		}
+		defer resp.Body.Close()
+
+		if resp.StatusCode != http.StatusBadRequest {
+			b, _ := io.ReadAll(resp.Body)
+			t.Errorf("Expected status Bad Request for legacy runtime+cloud config, got %d. Body: %s", resp.StatusCode, string(b))
 		}
 	})
 
