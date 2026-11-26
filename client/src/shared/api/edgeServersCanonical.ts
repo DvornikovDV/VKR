@@ -527,12 +527,75 @@ export interface EdgeConfigurationOperationResponse {
   errorMetadata?: Record<string, unknown> | null
 }
 
+const EDGE_CONFIGURATION_OPERATION_STATUSES = [
+  'validating',
+  'validation_failed',
+  'delivery_pending',
+  'delivery_failed',
+  'applied',
+] as const
+
+function isEdgeConfigurationOperationStatus(
+  value: unknown,
+): value is EdgeConfigurationOperationResponse['status'] {
+  return (
+    typeof value === 'string' &&
+    (EDGE_CONFIGURATION_OPERATION_STATUSES as readonly string[]).includes(value)
+  )
+}
+
+function normalizeEdgeConfigurationOperationResponse(
+  response: unknown,
+): EdgeConfigurationOperationResponse {
+  if (
+    !isRecord(response) ||
+    !isNonEmptyString(response.operationId) ||
+    !isNonEmptyString(response.edgeId) ||
+    typeof response.revision !== 'number' ||
+    !Number.isInteger(response.revision) ||
+    !isEdgeConfigurationOperationStatus(response.status)
+  ) {
+    throw new Error('Invalid edge configuration operation response.')
+  }
+
+  const normalized: EdgeConfigurationOperationResponse = {
+    operationId: response.operationId,
+    edgeId: response.edgeId,
+    revision: response.revision,
+    status: response.status,
+  }
+
+  if (response.errorMetadata === null || isRecord(response.errorMetadata)) {
+    normalized.errorMetadata = response.errorMetadata
+  }
+
+  return normalized
+}
+
+function normalizeEdgeActiveConfigurationResponse(
+  response: unknown,
+): { payload: string; revision: number } {
+  if (
+    !isRecord(response) ||
+    typeof response.payload !== 'string' ||
+    typeof response.revision !== 'number' ||
+    !Number.isInteger(response.revision)
+  ) {
+    throw new Error('Invalid active edge configuration response.')
+  }
+
+  return {
+    payload: response.payload,
+    revision: response.revision,
+  }
+}
+
 export async function submitEdgeConfiguration(
   edgeId: string,
   payload: string,
   idempotencyKey: string,
 ): Promise<EdgeConfigurationOperationResponse> {
-  return apiClient.put<EdgeConfigurationOperationResponse>(
+  const response = await apiClient.put<unknown>(
     `/admin/edge-servers/${edgeId}/config`,
     undefined,
     {
@@ -543,15 +606,17 @@ export async function submitEdgeConfiguration(
       },
     },
   )
+  return normalizeEdgeConfigurationOperationResponse(response)
 }
 
 export async function getEdgeConfigurationOperation(
   edgeId: string,
   operationId: string,
 ): Promise<EdgeConfigurationOperationResponse> {
-  return apiClient.get<EdgeConfigurationOperationResponse>(
+  const response = await apiClient.get<unknown>(
     `/admin/edge-servers/${edgeId}/config/operations/${operationId}`,
   )
+  return normalizeEdgeConfigurationOperationResponse(response)
 }
 
 export async function setEdgePollingStatus(
@@ -563,7 +628,8 @@ export async function setEdgePollingStatus(
 
 export async function getEdgeActiveConfiguration(edgeId: string): Promise<{ payload: string; revision: number } | null> {
   try {
-    return await apiClient.get<{ payload: string; revision: number }>(`/admin/edge-servers/${edgeId}/config/active`)
+    const response = await apiClient.get<unknown>(`/admin/edge-servers/${edgeId}/config/active`)
+    return normalizeEdgeActiveConfigurationResponse(response)
   } catch (error) {
     if (isApiError(error) && error.status === 404) {
       return null

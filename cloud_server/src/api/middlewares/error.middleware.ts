@@ -8,12 +8,22 @@ export class AppError extends Error {
     public readonly statusCode: number;
     /** Operational = expected user-facing error; non-operational = bug. */
     public readonly isOperational: boolean;
+    /** Optional machine-readable error code for localized client mapping. */
+    public readonly code?: string;
 
-    constructor(message: string, statusCode: number = 500, isOperational: boolean = true) {
+    constructor(
+        message: string,
+        statusCode: number = 500,
+        isOperational: boolean = true,
+        code?: string,
+    ) {
         super(message);
         this.name = 'AppError';
         this.statusCode = statusCode;
         this.isOperational = isOperational;
+        if (code) {
+            this.code = code;
+        }
         Error.captureStackTrace(this, this.constructor);
     }
 }
@@ -36,6 +46,7 @@ export function errorMiddleware(
     if (err instanceof AppError) {
         res.status(err.statusCode).json({
             status: 'error',
+            ...(err.code ? { code: err.code } : {}),
             message: err.message,
         });
         return;

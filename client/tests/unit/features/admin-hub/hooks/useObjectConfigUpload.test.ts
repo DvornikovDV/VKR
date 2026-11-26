@@ -44,7 +44,7 @@ describe('useObjectConfigUpload', () => {
     expect(result.current.state).toEqual({ status: 'success', revision: 1 })
   })
 
-  it('handles polling until success', async () => {
+  it('completes synchronously without polling even if response status is non-terminal validating', async () => {
     vi.mocked(submitEdgeConfiguration).mockResolvedValueOnce({
       operationId: 'op1',
       edgeId: 'edge1',
@@ -52,56 +52,44 @@ describe('useObjectConfigUpload', () => {
       status: 'validating',
     })
 
-    vi.mocked(getEdgeConfigurationOperation)
-      .mockResolvedValueOnce({
-        operationId: 'op1',
-        edgeId: 'edge1',
-        revision: 1,
-        status: 'validating',
-      })
-      .mockResolvedValueOnce({
-        operationId: 'op1',
-        edgeId: 'edge1',
-        revision: 1,
-        status: 'applied',
-      })
-
     const { result } = renderHook(() => useObjectConfigUpload('edge1'))
 
     await act(async () => {
-      const promise = result.current.submit('test: true')
-      // Wait for the first tick to allow submit to process the 'validating' state
-      await vi.advanceTimersByTimeAsync(0)
-      return promise
+      await result.current.submit('test: true')
     })
 
-    expect(result.current.state).toEqual({ status: 'polling', operationId: 'op1' })
-    expect(submitEdgeConfiguration).toHaveBeenCalledTimes(1)
-
-    // Advance first poll
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000)
-    })
-    
-    // Still polling
-    expect(result.current.state).toEqual({ status: 'polling', operationId: 'op1' })
-
-    // Advance second poll
-    await act(async () => {
-      await vi.advanceTimersByTimeAsync(1000)
-    })
-
-    expect(result.current.state).toEqual({ status: 'success', revision: 1 })
-    expect(getEdgeConfigurationOperation).toHaveBeenCalledTimes(2)
+    expect(result.current.state.status).not.toBe('polling')
+    expect(getEdgeConfigurationOperation).not.toHaveBeenCalled()
   })
 
-  it('handles 400 validation failure on submit', async () => {
-    const errorMetadata = { message: 'Invalid field' }
+  it('maps 400 config_validation_failed, 409 idempotency_conflict, 503 supervisor_unavailable, and network errors via errorMessages', async () => {
     vi.mocked(submitEdgeConfiguration).mockRejectedValueOnce(
-      createApiError(400, 'HTTP 400', { errorMetadata })
+      createApiError(400, 'invalid yaml syntax', {
+        status: 'error',
+        code: 'config_validation_failed',
+        message: 'invalid yaml syntax',
+      }),
     )
 
     const { result } = renderHook(() => useObjectConfigUpload('edge1'))
+
+    await act(async () => {
+      await result.current.submit('invalid: [yaml')
+    })
+
+    expect(result.current.state).toEqual({
+      status: 'error',
+      message: 'Ошибка валидации конфигурации YAML. Проверьте структуру и параметры файла.',
+      errorMetadata: null,
+    })
+
+    vi.mocked(submitEdgeConfiguration).mockRejectedValueOnce(
+      createApiError(409, 'Idempotency key reused with a different payload', {
+        status: 'error',
+        code: 'idempotency_conflict',
+        message: 'Idempotency key reused with a different payload',
+      }),
+    )
 
     await act(async () => {
       await result.current.submit('test: true')
@@ -109,8 +97,37 @@ describe('useObjectConfigUpload', () => {
 
     expect(result.current.state).toEqual({
       status: 'error',
-      message: 'Invalid field',
-      errorMetadata,
+      message: 'Конфликт идемпотентности: ключ операции уже использован для другой конфигурации. Повторите отправку.',
+      errorMetadata: null,
+    })
+
+    vi.mocked(submitEdgeConfiguration).mockRejectedValueOnce(
+      createApiError(503, 'Edge Supervisor is unreachable', {
+        status: 'error',
+        code: 'supervisor_unavailable',
+        message: 'Edge Supervisor is unreachable',
+      }),
+    )
+
+    await act(async () => {
+      await result.current.submit('test: true')
+    })
+
+    expect(result.current.state).toEqual({
+      status: 'error',
+      message: 'Сервис Edge Supervisor временно недоступен. Повторите попытку позже.',
+      errorMetadata: null,
+    })
+
+    vi.mocked(submitEdgeConfiguration).mockRejectedValueOnce(new TypeError('Failed to fetch'))
+
+    await act(async () => {
+      await result.current.submit('test: true')
+    })
+
+    expect(result.current.state).toEqual({
+      status: 'error',
+      message: 'Ошибка соединения. Проверьте сеть.',
     })
   })
 })

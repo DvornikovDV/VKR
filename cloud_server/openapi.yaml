@@ -1,4 +1,4 @@
-﻿openapi: 3.0.3
+openapi: 3.0.3
 info:
   title: VKR SCADA Cloud Server API
   description: Central Platform for Managing Diagrams, Telemetry Routing, and User Sessions.
@@ -224,10 +224,10 @@ paths:
       operationId: submitEdgeConfiguration
       summary: Submit a new configuration payload for a specific Edge Server (Admin only)
       description: >
-        Submits a YAML configuration for validation and staging. The request is idempotent
-        per `Idempotency-Key` and `edgeId`. The payload must be plain text YAML. Returns
-        `200 OK` or `400 Bad Request` if terminal within the bounded wait time, or `202 Accepted`
-        if pending Edge staging.
+        Submits a YAML configuration for synchronous validation and staging via Edge Supervisor
+        before persisting to MongoDB. The request is idempotent per `Idempotency-Key` and `edgeId`.
+        The payload must be plain text YAML. Returns `200 OK` on success, or an `ErrorResponse`
+        envelope on validation, conflict, or Supervisor errors without persisting on failure.
       security:
         - bearerAuth: []
       parameters:
@@ -257,33 +257,53 @@ paths:
               type: string
       responses:
         '200':
-          description: Configuration successfully applied or terminal success
+          description: Configuration successfully validated and applied
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EdgeConfigurationStatusResponse'
+                $ref: '#/components/schemas/EdgeConfigurationSuccessResponse'
         '202':
-          description: Configuration accepted and currently pending validation or staging
+          description: Configuration accepted and pending staging
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EdgeConfigurationStatusResponse'
+                $ref: '#/components/schemas/EdgeConfigurationSuccessResponse'
         '400':
-          description: Invalid request or terminal validation failure
+          description: Invalid request, missing Idempotency-Key, or Supervisor YAML validation failure
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EdgeConfigurationStatusResponse'
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Edge Server not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '409':
-          description: Conflict due to idempotency key reused with different payload
+          description: Conflict due to idempotency key reused with different edge or payload
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '503':
-          description: Edge Server is not connected
+          description: Edge Supervisor is unreachable
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /api/admin/edge-servers/{edgeId}/config/operations/{operationId}:
     get:
@@ -308,13 +328,75 @@ paths:
           content:
             application/json:
               schema:
-                $ref: '#/components/schemas/EdgeConfigurationStatusResponse'
+                $ref: '#/components/schemas/EdgeConfigurationSuccessResponse'
+        '400':
+          description: Invalid edgeId or operationId
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '401':
           description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '403':
           description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
         '404':
           description: Operation or Edge Server not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+
+  /api/admin/edge-servers/{edgeId}/config/active:
+    get:
+      operationId: getEdgeActiveConfiguration
+      summary: Get the latest applied configuration payload for an Edge Server (Admin only)
+      security:
+        - bearerAuth: []
+      parameters:
+        - name: edgeId
+          in: path
+          required: true
+          schema:
+            type: string
+      responses:
+        '200':
+          description: Latest applied configuration payload and revision
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/EdgeActiveConfigurationSuccessResponse'
+        '400':
+          description: Invalid edgeId
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '401':
+          description: Unauthorized
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '403':
+          description: Forbidden
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
+        '404':
+          description: Edge Server or active configuration not found
+          content:
+            application/json:
+              schema:
+                $ref: '#/components/schemas/ErrorResponse'
 
   /api/telemetry/historic:
     get:
@@ -1731,6 +1813,9 @@ components:
         status:
           type: string
           example: error
+        code:
+          type: string
+          description: Optional stable machine-readable error code for localized client mapping
         message:
           type: string
           description: Human-readable error description
@@ -2280,8 +2365,13 @@ components:
         data:
           $ref: '#/components/schemas/DiagramBindingProfile'
 
-    EdgeConfigurationStatusResponse:
+    EdgeConfigurationOperationData:
       type: object
+      required:
+        - operationId
+        - edgeId
+        - revision
+        - status
       properties:
         operationId:
           type: string
@@ -2291,7 +2381,7 @@ components:
           type: integer
         status:
           type: string
-          enum: [validating, validation_failed, stored, staging, staged_for_restart, applied, delivery_failed, timeout]
+          enum: [applied, validating, validation_failed, delivery_pending, delivery_failed]
         errorMetadata:
           type: object
           nullable: true
@@ -2303,6 +2393,38 @@ components:
             details:
               type: object
               additionalProperties: true
+    EdgeConfigurationSuccessResponse:
+      type: object
+      required:
+        - status
+        - data
+      properties:
+        status:
+          type: string
+          enum: [success]
+          example: success
+        data:
+          $ref: '#/components/schemas/EdgeConfigurationOperationData'
+    EdgeActiveConfigurationSuccessResponse:
+      type: object
+      required:
+        - status
+        - data
+      properties:
+        status:
+          type: string
+          enum: [success]
+          example: success
+        data:
+          type: object
+          required:
+            - payload
+            - revision
+          properties:
+            payload:
+              type: string
+            revision:
+              type: integer
 
   securitySchemes:
     bearerAuth:

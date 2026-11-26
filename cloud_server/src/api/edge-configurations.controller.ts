@@ -1,36 +1,98 @@
-import { type Response } from 'express';
-import { type AuthRequest } from './middlewares/auth.middleware';
-import { ENV } from '../config/env';
-import { edgeConfigurationsService } from '../services/edge-configurations.service';
 import crypto from 'crypto';
-import { generateEdgeSessionToken } from '../services/edge-lifecycle.domain';
+import { type NextFunction, type Response } from 'express';
+import mongoose from 'mongoose';
+import { ENV } from '../config/env';
 import { EdgeServer } from '../models/EdgeServer';
+import {
+    EdgeConfigurationConflictError,
+    EdgeConfigurationNotFoundError,
+    edgeConfigurationsService,
+} from '../services/edge-configurations.service';
+import { generateEdgeSessionToken } from '../services/edge-lifecycle.domain';
 import { applyEdgeConfigToSupervisor } from '../services/supervisor-client.service';
+import { type AuthRequest } from './middlewares/auth.middleware';
+import { AppError } from './middlewares/error.middleware';
+
+interface EdgeConfigurationOperationData {
+    operationId: string;
+    edgeId: string;
+    revision: number;
+    status: string;
+    errorMetadata: Record<string, unknown> | null;
+}
+
+interface EdgeConfigurationSuccessResponse {
+    status: 'success';
+    data: EdgeConfigurationOperationData;
+}
+
+interface EdgeActiveConfigurationSuccessResponse {
+    status: 'success';
+    data: {
+        payload: string;
+        revision: number;
+    };
+}
+
+function requireUser(req: AuthRequest): { userId: string } {
+    if (!req.user) {
+        throw new AppError('Authentication required', 401, true, 'unauthorized');
+    }
+    return { userId: req.user.userId };
+}
+
+function requireValidObjectId(value: string | undefined, label: string): string {
+    const normalized = typeof value === 'string' ? value.trim() : '';
+    if (!normalized || !mongoose.isValidObjectId(normalized)) {
+        throw new AppError(`Invalid ${label}`, 400, true, 'bad_request');
+    }
+    return normalized;
+}
+
+function extractYamlPayload(body: unknown): string {
+    if (typeof body === 'string') {
+        return body;
+    }
+    if (Buffer.isBuffer(body)) {
+        return body.toString('utf8');
+    }
+    throw new AppError('Payload must be a plain YAML string', 400, true, 'invalid_config_payload');
+}
+
+function mapSupervisorError(status: number, message: string, unreachable?: boolean): AppError {
+    if (unreachable || status === 503) {
+        return new AppError(message, 503, true, 'supervisor_unavailable');
+    }
+    if (status === 400) {
+        return new AppError(message, 400, true, 'config_validation_failed');
+    }
+    if (status >= 500) {
+        return new AppError(message, status, true, 'supervisor_error');
+    }
+    return new AppError(message, status, true, 'config_apply_rejected');
+}
 
 export class EdgeConfigurationsController {
-    static async submitConfiguration(req: AuthRequest, res: Response): Promise<void> {
+    static async submitConfiguration(
+        req: AuthRequest,
+        res: Response,
+        next: NextFunction,
+    ): Promise<void> {
         try {
-            const edgeId = req.params.edgeId;
-            let yamlPayload: string;
-            if (typeof req.body === 'string') {
-                yamlPayload = req.body;
-            } else if (Buffer.isBuffer(req.body)) {
-                yamlPayload = req.body.toString('utf8');
-            } else {
-                res.status(400).json({ error: 'Payload must be a plain YAML string' });
-                return;
-            }
+            const { userId: requestedBy } = requireUser(req);
+            const edgeId = requireValidObjectId(req.params.edgeId, 'edgeId');
+            const yamlPayload = extractYamlPayload(req.body);
 
-            const idempotencyKey = req.header('Idempotency-Key');
+            const idempotencyKey = req.header('Idempotency-Key')?.trim();
             if (!idempotencyKey) {
-                res.status(400).json({ error: 'Idempotency-Key header is required' });
-                return;
+                throw new AppError(
+                    'Idempotency-Key header is required',
+                    400,
+                    true,
+                    'missing_idempotency_key',
+                );
             }
 
-            const requestedBy = req.user!.userId;
-            const payloadFingerprint = crypto.createHash('sha256').update(yamlPayload).digest('hex');
-
-            // Fetch EdgeServer to get pollingEnabled state and current credential version
             const edgeServer = await EdgeServer.findById(edgeId)
                 .select('pollingEnabled persistentCredential.version')
                 .lean<{
@@ -38,102 +100,138 @@ export class EdgeConfigurationsController {
                     persistentCredential?: { version?: number } | null;
                 } | null>()
                 .exec();
-            const pollingEnabled = edgeServer?.pollingEnabled !== false;
+
+            if (!edgeServer) {
+                throw new AppError('Edge server not found', 404, true, 'edge_not_found');
+            }
+
+            const payloadFingerprint = crypto.createHash('sha256').update(yamlPayload).digest('hex');
+            const pollingEnabled = edgeServer.pollingEnabled !== false;
             const tokenTtl = ENV.EDGE_SESSION_TOKEN_TTL ?? '15m';
 
-            // Send configuration to Edge Supervisor via shared HTTP client
+            // Validate and apply via Edge Supervisor before persisting to MongoDB.
             const supervisorResult = await applyEdgeConfigToSupervisor({
                 edgeId,
                 yamlPayload,
                 sessionToken: generateEdgeSessionToken(
                     edgeId,
                     tokenTtl,
-                    edgeServer?.persistentCredential?.version,
+                    edgeServer.persistentCredential?.version,
                 ),
                 pollingEnabled,
             });
 
             if (!supervisorResult.ok) {
-                res.status(supervisorResult.status).json({ error: supervisorResult.error });
-                return;
+                throw mapSupervisorError(
+                    supervisorResult.status,
+                    supervisorResult.error,
+                    supervisorResult.unreachable,
+                );
             }
 
-            // Supervisor validated it and returned 200 OK, save to DB
             const config = await edgeConfigurationsService.allocateOperation(
                 edgeId,
                 requestedBy,
                 idempotencyKey,
                 yamlPayload,
-                payloadFingerprint
+                payloadFingerprint,
             );
 
-            res.status(200).json({
-                operationId: config._id.toString(),
-                edgeId: config.edgeId.toString(),
-                revision: config.revision,
-                status: config.lifecycleState,
-                errorMetadata: config.errorMetadata,
-            });
-            return;
-        } catch (error: any) {
-            if (error.name === 'EdgeConfigurationConflictError') {
-                res.status(409).json({ error: error.message });
+            const payload: EdgeConfigurationSuccessResponse = {
+                status: 'success',
+                data: {
+                    operationId: config._id.toString(),
+                    edgeId: config.edgeId.toString(),
+                    revision: config.revision,
+                    status: config.lifecycleState,
+                    errorMetadata: config.errorMetadata ?? null,
+                },
+            };
+            res.status(200).json(payload);
+        } catch (error: unknown) {
+            if (
+                error instanceof EdgeConfigurationConflictError ||
+                (error instanceof Error && error.name === 'EdgeConfigurationConflictError')
+            ) {
+                next(new AppError(error.message, 409, true, 'idempotency_conflict'));
                 return;
             }
-            console.error('[edge-config] Submit error:', error);
-            res.status(500).json({ error: 'Internal server error' });
-            return;
+            next(error);
         }
     }
 
-    static async getOperationStatus(req: AuthRequest, res: Response): Promise<void> {
+    static async getOperationStatus(
+        req: AuthRequest,
+        res: Response,
+        next: NextFunction,
+    ): Promise<void> {
         try {
-            const { edgeId, operationId } = req.params;
+            requireUser(req);
+            const edgeId = requireValidObjectId(req.params.edgeId, 'edgeId');
+            const operationId = requireValidObjectId(req.params.operationId, 'operationId');
+
             const config = await edgeConfigurationsService.getOperation(operationId);
-
             if (config.edgeId.toString() !== edgeId) {
-                res.status(404).json({ error: 'Operation not found for this edge' });
-                return;
+                throw new AppError('Operation not found for this edge', 404, true, 'operation_not_found');
             }
 
-            res.status(200).json({
-                operationId: config._id.toString(),
-                edgeId: config.edgeId.toString(),
-                revision: config.revision,
-                status: config.lifecycleState,
-                errorMetadata: config.errorMetadata,
-            });
-            return;
-        } catch (error: any) {
-            if (error.name === 'EdgeConfigurationNotFoundError') {
-                res.status(404).json({ error: error.message });
+            const payload: EdgeConfigurationSuccessResponse = {
+                status: 'success',
+                data: {
+                    operationId: config._id.toString(),
+                    edgeId: config.edgeId.toString(),
+                    revision: config.revision,
+                    status: config.lifecycleState,
+                    errorMetadata: config.errorMetadata ?? null,
+                },
+            };
+            res.status(200).json(payload);
+        } catch (error: unknown) {
+            if (
+                error instanceof EdgeConfigurationNotFoundError ||
+                (error instanceof Error && error.name === 'EdgeConfigurationNotFoundError')
+            ) {
+                next(new AppError(error.message, 404, true, 'operation_not_found'));
                 return;
             }
-            console.error('[edge-config] Get status error:', error);
-            res.status(500).json({ error: 'Internal server error' });
-            return;
+            next(error);
         }
     }
 
-    static async getActiveConfiguration(req: AuthRequest, res: Response): Promise<void> {
+    static async getActiveConfiguration(
+        req: AuthRequest,
+        res: Response,
+        next: NextFunction,
+    ): Promise<void> {
         try {
-            const { edgeId } = req.params;
-            const config = await edgeConfigurationsService.getAcceptedConfiguration(edgeId);
+            requireUser(req);
+            const edgeId = requireValidObjectId(req.params.edgeId, 'edgeId');
 
-            if (!config) {
-                res.status(404).json({ error: 'Active configuration not found' });
-                return;
+            const edgeExists = await EdgeServer.exists({ _id: edgeId });
+            if (!edgeExists) {
+                throw new AppError('Edge server not found', 404, true, 'edge_not_found');
             }
 
-            res.status(200).json({
-                payload: config.payload,
-                revision: config.revision,
-            });
-            return;
-        } catch (error: any) {
-            console.error('[edge-config] Get active configuration error:', error);
-            res.status(500).json({ error: 'Internal server error' });
-            return;
+            const config = await edgeConfigurationsService.getAcceptedConfiguration(edgeId);
+            if (!config) {
+                throw new AppError(
+                    'Active configuration not found',
+                    404,
+                    true,
+                    'active_config_not_found',
+                );
+            }
+
+            const payload: EdgeActiveConfigurationSuccessResponse = {
+                status: 'success',
+                data: {
+                    payload: config.payload,
+                    revision: config.revision,
+                },
+            };
+            res.status(200).json(payload);
+        } catch (error: unknown) {
+            next(error);
         }
     }
 }

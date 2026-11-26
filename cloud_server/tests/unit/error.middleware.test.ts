@@ -34,6 +34,25 @@ describe('error middleware', () => {
         });
     });
 
+    it('includes optional machine-readable code when provided on AppError', () => {
+        const next = vi.fn() as unknown as NextFunction;
+        const req = {} as Request;
+
+        errorMiddleware(
+            new AppError('Idempotency conflict', 409, true, 'idempotency_conflict'),
+            req,
+            res,
+            next,
+        );
+
+        expect(res.status).toHaveBeenCalledWith(409);
+        expect(res.json).toHaveBeenCalledWith({
+            status: 'error',
+            code: 'idempotency_conflict',
+            message: 'Idempotency conflict',
+        });
+    });
+
     it('maps body-parser oversized payload error to HTTP 413', () => {
         const next = vi.fn() as unknown as NextFunction;
         const req = {} as Request;
