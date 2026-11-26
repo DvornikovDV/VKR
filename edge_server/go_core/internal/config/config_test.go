@@ -812,3 +812,144 @@ func arduinoStandSampleYAML(t *testing.T) []byte {
 
 	return raw
 }
+
+func validBusinessConfigYAML() string {
+	return `
+sources:
+  - sourceId: source-1
+    adapterKind: mock
+    enabled: true
+    pollIntervalMs: 1000
+    connection:
+      profile: primary
+    devices:
+      - deviceId: device-1
+        address:
+          node: 1
+        metrics:
+          - metric: pressure
+            valueType: number
+            mapping:
+              register: 40001
+`
+}
+
+func TestParseBusinessAcceptsPureBusinessYAMLAndAppliesDefaults(t *testing.T) {
+	cfg, err := ParseBusiness([]byte(validBusinessConfigYAML()))
+	if err != nil {
+		t.Fatalf("parse pure business yaml: %v", err)
+	}
+
+	if cfg.Batch.IntervalMs != 1000 || cfg.Batch.MaxReadings != 100 {
+		t.Fatalf("unexpected business batch defaults: %+v", cfg.Batch)
+	}
+	if cfg.Logging.Level != "info" {
+		t.Fatalf("expected default logging level info, got %q", cfg.Logging.Level)
+	}
+	if len(cfg.Sources) != 1 || cfg.Sources[0].SourceID != "source-1" {
+		t.Fatalf("unexpected parsed sources: %+v", cfg.Sources)
+	}
+}
+
+func TestParseBusinessDoesNotExpandEnvVars(t *testing.T) {
+	t.Setenv("EDGE_SECRET_TOKEN", "vps-secret-value")
+	t.Setenv("CLOUD_URL", "https://secret-internal.example.test")
+
+	body := strings.Replace(
+		validBusinessConfigYAML(),
+		"profile: primary",
+		"profile: ${EDGE_SECRET_TOKEN}\n      alt: $CLOUD_URL",
+		1,
+	)
+
+	cfg, err := ParseBusiness([]byte(body))
+	if err != nil {
+		t.Fatalf("parse business yaml with env-like placeholders: %v", err)
+	}
+
+	if got := cfg.Sources[0].Connection["profile"]; got != "${EDGE_SECRET_TOKEN}" {
+		t.Fatalf("expected unexpanded ${EDGE_SECRET_TOKEN}, got %#v", got)
+	}
+	if got := cfg.Sources[0].Connection["alt"]; got != "$CLOUD_URL" {
+		t.Fatalf("expected unexpanded $CLOUD_URL, got %#v", got)
+	}
+}
+
+func TestParseBusinessRejectsRuntimeCloudAndUnknownFields(t *testing.T) {
+	base := validBusinessConfigYAML()
+	cases := []struct {
+		name       string
+		body       string
+		errSnippet string
+	}{
+		{
+			name: "rejects runtime section",
+			body: `
+runtime:
+  edgeId: 507f1f77bcf86cd799439011
+  stateDir: ./state
+` + base,
+			errSnippet: "field runtime not found",
+		},
+		{
+			name: "rejects cloud section",
+			body: `
+cloud:
+  url: https://cloud.example.test
+  connectTimeoutMs: 10000
+  reconnect:
+    baseDelayMs: 1000
+    maxDelayMs: 30000
+` + base,
+			errSnippet: "field cloud not found",
+		},
+		{
+			name:       "rejects unknown top-level field",
+			body:       "unknownSetting: true\n" + base,
+			errSnippet: "field unknownSetting not found",
+		},
+		{
+			name:       "rejects invalid logging level",
+			body:       "logging:\n  level: verbose\n" + base,
+			errSnippet: "logging.level must be one of debug, info, warn, error",
+		},
+		{
+			name:       "rejects configs without enabled sources",
+			body:       strings.Replace(base, "enabled: true", "enabled: false", 1),
+			errSnippet: "at least one enabled source definition is required",
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := ParseBusiness([]byte(tc.body))
+			if err == nil {
+				t.Fatalf("expected error containing %q", tc.errSnippet)
+			}
+			if !strings.Contains(err.Error(), tc.errSnippet) {
+				t.Fatalf("expected error containing %q, got %v", tc.errSnippet, err)
+			}
+		})
+	}
+}
+
+func TestConfigToBusinessExtractsBusinessFields(t *testing.T) {
+	t.Setenv("CLOUD_SOCKET_URL", "https://runtime.example.test")
+	t.Setenv("RUNTIME_STATE_DIR", t.TempDir())
+
+	fullCfg, err := Parse([]byte(validConfigYAML()))
+	if err != nil {
+		t.Fatalf("parse full config: %v", err)
+	}
+
+	biz := fullCfg.ToBusiness()
+	if biz.Batch != fullCfg.Batch {
+		t.Fatalf("expected Batch %+v, got %+v", fullCfg.Batch, biz.Batch)
+	}
+	if biz.Logging != fullCfg.Logging {
+		t.Fatalf("expected Logging %+v, got %+v", fullCfg.Logging, biz.Logging)
+	}
+	if len(biz.Sources) != len(fullCfg.Sources) || len(biz.Alarms) != len(fullCfg.Alarms) {
+		t.Fatalf("expected sources/alarms counts (%d/%d), got (%d/%d)", len(fullCfg.Sources), len(fullCfg.Alarms), len(biz.Sources), len(biz.Alarms))
+	}
+}

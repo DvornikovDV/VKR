@@ -15,14 +15,46 @@ type ValidatedConfig struct {
 	Revision string
 }
 
+// ValidatedBusinessConfig represents a validated pure business configuration with its payload revision hash.
+type ValidatedBusinessConfig struct {
+	Config   config.BusinessConfig
+	Revision string
+}
+
 // ValidateConfig applies the full Edge parser and supported adapter static checks.
 func ValidateConfig(rawYAML []byte) (ValidatedConfig, error) {
 	parsed, err := config.Parse(rawYAML)
 	if err != nil {
 		return ValidatedConfig{}, err
 	}
+	if err := validateSourceAdapters(parsed.Sources); err != nil {
+		return ValidatedConfig{}, err
+	}
 
-	definitions := source.DefinitionsFromConfig(parsed.Sources)
+	return ValidatedConfig{
+		Config:   parsed,
+		Revision: revisionHex(rawYAML),
+	}, nil
+}
+
+// ValidateBusinessConfig applies the pure business Edge parser and supported adapter static checks.
+func ValidateBusinessConfig(rawYAML []byte) (ValidatedBusinessConfig, error) {
+	parsed, err := config.ParseBusiness(rawYAML)
+	if err != nil {
+		return ValidatedBusinessConfig{}, err
+	}
+	if err := validateSourceAdapters(parsed.Sources); err != nil {
+		return ValidatedBusinessConfig{}, err
+	}
+
+	return ValidatedBusinessConfig{
+		Config:   parsed,
+		Revision: revisionHex(rawYAML),
+	}, nil
+}
+
+func validateSourceAdapters(sources []config.PollingSourceDefinition) error {
+	definitions := source.DefinitionsFromConfig(sources)
 	for _, definition := range definitions {
 		if !definition.Enabled {
 			continue
@@ -38,15 +70,16 @@ func ValidateConfig(rawYAML []byte) (ValidatedConfig, error) {
 			continue
 		}
 		if validationErr != nil {
-			return ValidatedConfig{}, fmt.Errorf("source %q: %w", definition.SourceID, validationErr)
+			return fmt.Errorf("source %q: %w", definition.SourceID, validationErr)
 		}
 	}
 
+	return nil
+}
+
+func revisionHex(rawYAML []byte) string {
 	fingerprint := sha256.Sum256(rawYAML)
-	return ValidatedConfig{
-		Config:   parsed,
-		Revision: hex.EncodeToString(fingerprint[:]),
-	}, nil
+	return hex.EncodeToString(fingerprint[:])
 }
 
 // ValidateCandidate adds authenticated identity and immutable bootstrap checks to static validation.

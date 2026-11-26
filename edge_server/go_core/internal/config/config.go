@@ -29,6 +29,14 @@ type Config struct {
 	Logging LoggingConfig             `yaml:"logging"`
 }
 
+// BusinessConfig holds only the operator-authored business configuration without bootstrap or cloud transport fields.
+type BusinessConfig struct {
+	Batch   BatchConfig               `yaml:"batch"`
+	Sources []PollingSourceDefinition `yaml:"sources"`
+	Alarms  []AlarmRuleDefinition     `yaml:"alarms"`
+	Logging LoggingConfig             `yaml:"logging"`
+}
+
 type RuntimeConfig struct {
 	EdgeID       string `yaml:"edgeId"`
 	StateDir     string `yaml:"stateDir"`
@@ -131,18 +139,53 @@ func Parse(raw []byte) (Config, error) {
 	return cfg, nil
 }
 
+// ParseBusiness parses pure business YAML with strict field checking and without environment variable expansion.
+func ParseBusiness(raw []byte) (BusinessConfig, error) {
+	var cfg BusinessConfig
+	decoder := yaml.NewDecoder(strings.NewReader(string(raw)))
+	decoder.KnownFields(true)
+	if err := decoder.Decode(&cfg); err != nil {
+		return BusinessConfig{}, fmt.Errorf("parse business config yaml: %w", err)
+	}
+
+	cfg.applyDefaults()
+	if err := cfg.validate(); err != nil {
+		return BusinessConfig{}, err
+	}
+
+	return cfg, nil
+}
+
+// ToBusiness extracts the business configuration slice from a full Config.
+func (c Config) ToBusiness() BusinessConfig {
+	return BusinessConfig{
+		Batch:   c.Batch,
+		Sources: c.Sources,
+		Alarms:  c.Alarms,
+		Logging: c.Logging,
+	}
+}
+
 func (c *Config) applyDefaults() {
 	if strings.TrimSpace(c.Cloud.Namespace) == "" {
 		c.Cloud.Namespace = defaultCloudNamespace
 	}
-	if c.Batch.IntervalMs == 0 {
-		c.Batch.IntervalMs = defaultBatchIntervalMs
+	applyBusinessDefaults(&c.Batch, &c.Logging)
+}
+
+func (b *BusinessConfig) applyDefaults() {
+	applyBusinessDefaults(&b.Batch, &b.Logging)
+}
+
+func applyBusinessDefaults(batch *BatchConfig, logging *LoggingConfig) {
+	if batch.IntervalMs == 0 {
+		batch.IntervalMs = defaultBatchIntervalMs
 	}
-	if c.Batch.MaxReadings == 0 {
-		c.Batch.MaxReadings = defaultBatchMaxReadings
+	if batch.MaxReadings == 0 {
+		batch.MaxReadings = defaultBatchMaxReadings
 	}
-	if strings.TrimSpace(c.Logging.Level) == "" {
-		c.Logging.Level = defaultLoggingLevel
+	if strings.TrimSpace(logging.Level) == "" {
+		logging.Level = defaultLoggingLevel
 	}
 }
 
@@ -153,19 +196,23 @@ func (c Config) validate() error {
 	if err := validateCloudConfig(c.Cloud); err != nil {
 		return err
 	}
-	if c.Batch.IntervalMs <= 0 {
+	return c.ToBusiness().validate()
+}
+
+func (b BusinessConfig) validate() error {
+	if b.Batch.IntervalMs <= 0 {
 		return fmt.Errorf("batch.intervalMs must be positive")
 	}
-	if c.Batch.MaxReadings <= 0 {
+	if b.Batch.MaxReadings <= 0 {
 		return fmt.Errorf("batch.maxReadings must be positive")
 	}
-	if c.Logging.Level != "debug" && c.Logging.Level != "info" && c.Logging.Level != "warn" && c.Logging.Level != "error" {
+	if b.Logging.Level != "debug" && b.Logging.Level != "info" && b.Logging.Level != "warn" && b.Logging.Level != "error" {
 		return fmt.Errorf("logging.level must be one of debug, info, warn, error")
 	}
-	if err := validateSourceDefinitions(c.Sources); err != nil {
+	if err := validateSourceDefinitions(b.Sources); err != nil {
 		return err
 	}
-	if err := validateAlarmDefinitions(c.Alarms, c.Sources); err != nil {
+	if err := validateAlarmDefinitions(b.Alarms, b.Sources); err != nil {
 		return err
 	}
 
