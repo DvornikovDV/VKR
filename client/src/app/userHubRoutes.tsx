@@ -1,9 +1,9 @@
 import { Suspense, lazy } from 'react'
-import { Navigate, useLocation, type RouteObject } from 'react-router-dom'
+import { type RouteObject } from 'react-router-dom'
+import { LegacyDashboardRedirect } from '@/app/LegacyDashboardRedirect'
 import { renderLazyRoute } from '@/app/lazyRoute'
 import { UserHubLayout } from '@/features/user-hub/UserHubLayout'
 import { userHubEquipmentRoute } from '@/features/user-hub/routes/userHubEquipmentRoute'
-import { DISPATCH_DEFAULT_PATH } from '@/features/dispatch/model/routes'
 import { ruUiText } from '@/shared/i18n'
 
 const GalleryPage = lazy(async () => {
@@ -25,20 +25,6 @@ const FullConstructorPage = lazy(async () => {
   const module = await import('@/features/user-hub/pages/FullConstructorPage')
   return { default: module.FullConstructorPage }
 })
-
-function LegacyDashboardRedirect() {
-  const location = useLocation()
-
-  return (
-    <Navigate
-      to={{
-        pathname: DISPATCH_DEFAULT_PATH,
-        search: location.search,
-      }}
-      replace
-    />
-  )
-}
 
 const userHubPlaceholderElement = (
   <div

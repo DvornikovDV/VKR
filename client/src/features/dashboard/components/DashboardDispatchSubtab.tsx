@@ -10,10 +10,8 @@ import {
   createDashboardBindingKey,
   selectDashboardRuntimeProjection,
 } from '@/features/dashboard/model/selectors'
-import {
-  createDispatchActionSlotContextKey,
-  useRegisterDispatchActionSlot,
-} from '@/features/dispatch/components/DispatchActionSlot'
+import { useRegisterDispatchActionSlot } from '@/features/dispatch/hooks/useDispatchActionSlot'
+import { createDispatchActionSlotContextKey } from '@/features/dispatch/model/actionSlotContextKey'
 import type {
   DashboardBindingProfile,
   DashboardCatalogLoadStatus,
@@ -127,6 +125,10 @@ export function DashboardDispatchSubtab({
   const [isDiagnosticsOpen, setIsDiagnosticsOpen] = useState(false)
   const [fitToViewAction, setFitToViewAction] = useState<(() => void) | null>(null)
   const commandLifecycle = useDashboardCommandLifecycle()
+  const {
+    clearAll: clearCommandLifecycle,
+    clearConfirmedWaitingTelemetryForUpdatedBindings,
+  } = commandLifecycle
 
   const isRuntimeEnabled =
     (recoveryState === 'ready' || recoveryState === 'partial-visual-rendering') &&
@@ -183,15 +185,15 @@ export function DashboardDispatchSubtab({
 
   // Clear confirmed-waiting telemetry when new telemetry arrives for the binding
   useEffect(() => {
-    commandLifecycle.clearConfirmedWaitingTelemetryForUpdatedBindings(
+    clearConfirmedWaitingTelemetryForUpdatedBindings(
       runtimeSession.metricRevisionByBindingKey,
     )
-  }, [commandLifecycle, runtimeSession.metricRevisionByBindingKey])
+  }, [clearConfirmedWaitingTelemetryForUpdatedBindings, runtimeSession.metricRevisionByBindingKey])
 
   useEffect(() => {
     commandContextGenerationRef.current += 1
-    commandLifecycle.clearAll()
-  }, [commandContextKey, commandLifecycle.clearAll])
+    clearCommandLifecycle()
+  }, [clearCommandLifecycle, commandContextKey])
 
   // Dashboard-local command commit handler
   const handleCommandCommit = useCallback(

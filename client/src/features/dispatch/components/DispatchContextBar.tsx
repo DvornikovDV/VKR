@@ -1,6 +1,7 @@
 import { AlertTriangle, CheckCircle2, Loader2 } from 'lucide-react'
 import { clsx } from 'clsx'
-import { DispatchActionSlot, createDispatchActionSlotContextKey } from '@/features/dispatch/components/DispatchActionSlot'
+import { DispatchActionSlot } from '@/features/dispatch/components/DispatchActionSlot'
+import { createDispatchActionSlotContextKey } from '@/features/dispatch/model/actionSlotContextKey'
 import type { DispatchTabId } from '@/features/dispatch/model/routes'
 import type {
   DispatchDiagramOption,

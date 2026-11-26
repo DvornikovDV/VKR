@@ -4,7 +4,7 @@ import {
   getEdgeConfigurationOperation,
   type EdgeConfigurationOperationResponse,
 } from '@/shared/api/edgeServers'
-import { isApiError } from '@/shared/api/client'
+import { isApiError, type ApiError } from '@/shared/api/client'
 
 export type UploadState =
   | { status: 'idle' }
@@ -12,6 +12,26 @@ export type UploadState =
   | { status: 'polling'; operationId: string }
   | { status: 'success'; revision: number }
   | { status: 'error'; message: string; errorMetadata?: Record<string, unknown> | null }
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return Boolean(value) && typeof value === 'object' && !Array.isArray(value)
+}
+
+function extractApiUploadError(
+  error: ApiError,
+): { message: string; errorMetadata: Record<string, unknown> | null } {
+  const body = isRecord(error.body) ? error.body : null
+  const errorMetadata = body && isRecord(body.errorMetadata) ? body.errorMetadata : null
+  const metadataMessage = errorMetadata && typeof errorMetadata.message === 'string'
+    ? errorMetadata.message
+    : null
+  const bodyError = body && typeof body.error === 'string' ? body.error : null
+
+  return {
+    message: metadataMessage ?? bodyError ?? error.message,
+    errorMetadata,
+  }
+}
 
 export function useObjectConfigUpload(edgeId: string) {
   const [state, setState] = useState<UploadState>({ status: 'idle' })
@@ -30,7 +50,9 @@ export function useObjectConfigUpload(edgeId: string) {
       }
 
       if (response.status === 'validation_failed' || response.status === 'delivery_failed') {
-        const msg = (response.errorMetadata as any)?.message ?? 'Validation or delivery failed'
+        const msg = typeof response.errorMetadata?.message === 'string'
+          ? response.errorMetadata.message
+          : 'Validation or delivery failed'
         setState({
           status: 'error',
           message: msg,
@@ -70,10 +92,8 @@ export function useObjectConfigUpload(edgeId: string) {
         if (signal.aborted) return
 
         if (isApiError(error)) {
-          const body = error.body as any
-          const errorMetadata = body?.errorMetadata ?? null
-          const message = errorMetadata?.message ?? body?.error ?? error.message
-          
+          const { message, errorMetadata } = extractApiUploadError(error)
+
           setState({
             status: 'error',
             message,
@@ -113,10 +133,8 @@ export function useObjectConfigUpload(edgeId: string) {
           if (abortController.signal.aborted) return
 
           if (isApiError(error)) {
-            const body = error.body as any
-            const errorMetadata = body?.errorMetadata ?? null
-            const message = errorMetadata?.message ?? body?.error ?? error.message
-            
+            const { message, errorMetadata } = extractApiUploadError(error)
+
             setState({
               status: 'error',
               message,

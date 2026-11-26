@@ -38,14 +38,15 @@ export function useObjectStatus(options: UseObjectStatusOptions = {}): UseObject
   const wsEdgeStatusById = useTelemetryStore((state) => state.edgeStatusById)
   const wsEdgePollingStatusById = useTelemetryStore((state) => state.edgePollingStatusById)
   const wsConnected = useTelemetryStore((state) => state.isConnected)
-  const edgeIdsKey = edgeIds?.join('|') ?? ''
+  const edgeIdsKey = edgeIds ? JSON.stringify(edgeIds) : ''
 
   const [restEdgeSnapshotById, setRestEdgeSnapshotById] = useState<Record<string, ObjectStatusSnapshot>>({})
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
 
   const fetchRestSnapshots = useCallback(async (): Promise<Record<string, ObjectStatusSnapshot>> => {
-    return loadCanonicalObjectStatusRestSnapshots({ edgeIds, scope })
+    const targetEdgeIds = edgeIdsKey ? (JSON.parse(edgeIdsKey) as string[]) : undefined
+    return loadCanonicalObjectStatusRestSnapshots({ edgeIds: targetEdgeIds, scope })
   }, [edgeIdsKey, scope])
 
   const refresh = useCallback(async () => {

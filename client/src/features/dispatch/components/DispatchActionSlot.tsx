@@ -1,5 +1,4 @@
 import {
-  createContext,
   useCallback,
   useContext,
   useEffect,
@@ -9,22 +8,17 @@ import {
   type ReactNode,
 } from 'react'
 import { clsx } from 'clsx'
+import {
+  DispatchActionSlotContext,
+  type DispatchActionSlotContextValue,
+  type DispatchActionSlotRecord,
+} from '@/features/dispatch/hooks/useDispatchActionSlot'
 import type { DispatchTabId } from '@/features/dispatch/model/routes'
 import type {
   DispatchActionSlotApi,
   DispatchActionSlotControl,
   DispatchActionSlotRegistration,
-  DispatchWorkspaceContextSelection,
 } from '@/features/dispatch/model/types'
-
-interface DispatchActionSlotRecord extends DispatchActionSlotRegistration {
-  registrationId: number
-}
-
-interface DispatchActionSlotContextValue extends DispatchActionSlotApi {
-  registrations: DispatchActionSlotRecord[]
-  api: DispatchActionSlotApi
-}
 
 interface DispatchActionSlotProviderProps {
   children: ReactNode
@@ -37,14 +31,6 @@ interface DispatchActionSlotProps {
   contextKey: string
   fallback?: ReactNode
   className?: string
-}
-
-const DispatchActionSlotContext = createContext<DispatchActionSlotContextValue | null>(null)
-
-export function createDispatchActionSlotContextKey(
-  selection: Pick<DispatchWorkspaceContextSelection, 'diagramId' | 'edgeId'>,
-): string {
-  return `${selection.diagramId ?? 'no-diagram'}:${selection.edgeId ?? 'no-edge'}`
 }
 
 function sortControls(
@@ -128,30 +114,6 @@ export function DispatchActionSlotProvider({
       {children}
     </DispatchActionSlotContext.Provider>
   )
-}
-
-export function useDispatchActionSlot(): DispatchActionSlotApi {
-  const value = useContext(DispatchActionSlotContext)
-
-  if (!value) {
-    throw new Error('useDispatchActionSlot must be used inside DispatchActionSlotProvider.')
-  }
-
-  return value.api
-}
-
-export function useRegisterDispatchActionSlot(
-  registration: DispatchActionSlotRegistration | null,
-): void {
-  const actionSlot = useDispatchActionSlot()
-
-  useEffect(() => {
-    if (!registration) {
-      return undefined
-    }
-
-    return actionSlot.register(registration)
-  }, [actionSlot, registration])
 }
 
 export function DispatchActionSlot({

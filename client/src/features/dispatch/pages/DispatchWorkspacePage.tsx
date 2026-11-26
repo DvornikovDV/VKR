@@ -1,9 +1,7 @@
 import { Navigate, useLocation } from 'react-router-dom'
 import { DashboardDispatchSubtab } from '@/features/dashboard/components/DashboardDispatchSubtab'
-import {
-  DispatchActionSlotProvider,
-  createDispatchActionSlotContextKey,
-} from '@/features/dispatch/components/DispatchActionSlot'
+import { DispatchActionSlotProvider } from '@/features/dispatch/components/DispatchActionSlot'
+import { createDispatchActionSlotContextKey } from '@/features/dispatch/model/actionSlotContextKey'
 import { DispatchAlarmJournalTab } from '@/features/dispatch/components/DispatchAlarmJournalTab'
 import { DispatchCommandAuditTab } from '@/features/dispatch/components/DispatchCommandAuditTab'
 import { DispatchContextBar } from '@/features/dispatch/components/DispatchContextBar'

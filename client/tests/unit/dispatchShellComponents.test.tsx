@@ -1,11 +1,9 @@
 import { fireEvent, render, screen, within } from '@testing-library/react'
 import { useEffect, useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
-import {
-  createDispatchActionSlotContextKey,
-  DispatchActionSlotProvider,
-  useDispatchActionSlot,
-} from '@/features/dispatch/components/DispatchActionSlot'
+import { DispatchActionSlotProvider } from '@/features/dispatch/components/DispatchActionSlot'
+import { useDispatchActionSlot } from '@/features/dispatch/hooks/useDispatchActionSlot'
+import { createDispatchActionSlotContextKey } from '@/features/dispatch/model/actionSlotContextKey'
 import { DispatchContextBar } from '@/features/dispatch/components/DispatchContextBar'
 import { DispatchPlaceholderTab } from '@/features/dispatch/components/DispatchPlaceholderTab'
 import { DispatchTabs } from '@/features/dispatch/components/DispatchTabs'

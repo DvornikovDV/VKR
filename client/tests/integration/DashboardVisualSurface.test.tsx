@@ -82,9 +82,7 @@ function mount(path: string) {
 
 beforeEach(async () => {
   const { cloudRuntimeClient } = await import('@/features/dashboard/services/cloudRuntimeClient')
-  if ('_resetForTesting' in cloudRuntimeClient) {
-    ;(cloudRuntimeClient as any)._resetForTesting()
-  }
+  cloudRuntimeClient._resetForTesting?.()
   runtimeHarness.reset()
   server.use(
     ...createDashboardApiHandlers(createDashboardVisualRestFixtures()),

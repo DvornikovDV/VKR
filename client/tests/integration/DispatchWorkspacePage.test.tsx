@@ -64,9 +64,7 @@ vi.mock('@/features/dashboard/services/cloudRuntimeClient', async () => {
 
 beforeEach(async () => {
   const { cloudRuntimeClient } = await import('@/features/dashboard/services/cloudRuntimeClient')
-  if ('_resetForTesting' in cloudRuntimeClient) {
-    ;(cloudRuntimeClient as any)._resetForTesting()
-  }
+  cloudRuntimeClient._resetForTesting?.()
   dispatchWorkspaceRuntimeHarness.reset()
   dispatchWorkspaceRuntimeSocketHarness.reset()
   authenticateDispatchWorkspaceUser()
