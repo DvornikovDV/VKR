@@ -1,6 +1,8 @@
+import jwt from 'jsonwebtoken';
 import { describe, it, expect, beforeAll, afterAll, beforeEach, afterEach, vi } from 'vitest';
 import request from 'supertest';
 import { app } from '../../src/app';
+import { ENV } from '../../src/config/env';
 import { connectDatabase, disconnectDatabase } from '../../src/database/mongoose';
 import { EdgeServer } from '../../src/models/EdgeServer';
 import { User } from '../../src/models/User';
@@ -52,6 +54,7 @@ describe('Edge Configuration Delivery API', () => {
     });
 
     afterEach(async () => {
+        vi.restoreAllMocks();
         await cleanupClientSockets(activeSockets);
     });
 
@@ -67,7 +70,7 @@ describe('Edge Configuration Delivery API', () => {
     });
 
     it('processes a valid configuration through validation', async () => {
-        vi.spyOn(global, 'fetch').mockResolvedValueOnce({
+        const fetchMock = vi.spyOn(global, 'fetch').mockResolvedValueOnce({
             ok: true,
             status: 200,
             json: async () => ({})
@@ -86,10 +89,23 @@ runtime:
             .send(validYaml);
 
         const response = await submitPromise;
-        expect(global.fetch).toHaveBeenCalledWith(
+        expect(fetchMock).toHaveBeenCalledWith(
             expect.stringContaining(`/api/internal/supervisor/apply/${edgeId}`),
             expect.objectContaining({ method: 'POST', body: validYaml })
         );
+
+        const headers = fetchMock.mock.calls[0]?.[1]?.headers as Record<string, string>;
+        const decoded = jwt.verify(headers['X-Session-Token'], ENV.JWT_SECRET) as {
+            edgeId: string;
+            tokenType?: string;
+            credentialVersion?: number;
+            iat?: number;
+            exp?: number;
+        };
+        expect(decoded.edgeId).toBe(edgeId);
+        expect(decoded.tokenType).toBe('edge_session');
+        expect(decoded.credentialVersion).toBe(1);
+        expect(decoded.exp! - decoded.iat!).toBeLessThanOrEqual(15 * 60);
         
         expect([200, 202]).toContain(response.status);
         expect(response.body.status).toBe('applied');

@@ -20,7 +20,7 @@ func (e *sourceManagerExecutor) ExecuteCommand(ctx context.Context, req runtime.
 	}
 
 	srcRes, err := e.sources.ExecuteCommand(ctx, srcReq)
-	
+
 	return runtime.CommandExecutionResult{
 		DeviceID: srcRes.DeviceID,
 		Command:  cloud.CommandType(srcRes.Command),

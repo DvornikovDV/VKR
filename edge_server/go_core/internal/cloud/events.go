@@ -157,7 +157,7 @@ func ParseConfigValidateRequest(raw any, expectedEdgeID string) ParseConfigReque
 	if req.OperationID == "" {
 		return ParseConfigRequestOutcome{ProtocolError: fmt.Errorf("operationId is required")}
 	}
-	
+
 	outcome := ParseConfigRequestOutcome{OperationID: req.OperationID}
 
 	if req.EdgeID == "" {
@@ -199,7 +199,7 @@ func ParseConfigStageRequest(raw any, expectedEdgeID string) ParseConfigRequestO
 	if req.OperationID == "" {
 		return ParseConfigRequestOutcome{ProtocolError: fmt.Errorf("operationId is required")}
 	}
-	
+
 	outcome := ParseConfigRequestOutcome{OperationID: req.OperationID}
 
 	if req.EdgeID == "" {

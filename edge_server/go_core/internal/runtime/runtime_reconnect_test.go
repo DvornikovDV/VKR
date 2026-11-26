@@ -137,7 +137,7 @@ func (f *fakeTransport) OnExecuteCommand(handler func(any)) {
 }
 
 func (f *fakeTransport) OnConfigValidate(handler func(any)) {}
-func (f *fakeTransport) OnConfigStage(handler func(any)) {}
+func (f *fakeTransport) OnConfigStage(handler func(any))    {}
 
 func (f *fakeTransport) OnConnect(handler func() error) {}
 

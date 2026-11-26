@@ -329,7 +329,7 @@ func (c *integrationModbusClient) ReadBytes(address uint16, quantity uint16, reg
 	if err := c.errors[address]; err != nil {
 		return nil, err
 	}
-	
+
 	regs := quantity / 2
 	result := make([]byte, quantity)
 	for i := uint16(0); i < regs; i++ {

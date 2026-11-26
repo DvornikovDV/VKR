@@ -192,7 +192,9 @@ type PollingController interface {
 
 // HandlePollingControl applies a Cloud polling_control command and emits a
 // polling_status confirmation after the state change succeeded.
-func (b *CommandBridge) HandlePollingControl(payload any, controller PollingController, client interface{ EmitPollingStatus(cloud.EdgePollingStatus) error }) {
+func (b *CommandBridge) HandlePollingControl(payload any, controller PollingController, client interface {
+	EmitPollingStatus(cloud.EdgePollingStatus) error
+}) {
 	if b == nil || controller == nil || client == nil {
 		return
 	}

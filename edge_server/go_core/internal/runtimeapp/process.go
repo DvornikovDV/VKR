@@ -440,7 +440,9 @@ type processConfigHandler struct {
 	configPath     string
 }
 
-func (h processConfigHandler) HandleConfigValidate(ctx context.Context, req cloud.EdgeConfigValidateRequest, client interface{ EmitConfigValidateResult(cloud.EdgeConfigValidateResult) error }) {
+func (h processConfigHandler) HandleConfigValidate(ctx context.Context, req cloud.EdgeConfigValidateRequest, client interface {
+	EmitConfigValidateResult(cloud.EdgeConfigValidateResult) error
+}) {
 	var errStr string
 	_, err := edgeconfig.ValidateCandidate([]byte(req.PayloadYAML), h.expectedEdgeID, h.activeConfig)
 	if err != nil {
@@ -456,7 +458,9 @@ func (h processConfigHandler) HandleConfigValidate(ctx context.Context, req clou
 	})
 }
 
-func (h processConfigHandler) HandleConfigStage(ctx context.Context, req cloud.EdgeConfigStageRequest, client interface{ EmitConfigStageResult(cloud.EdgeConfigStageResult) error }) {
+func (h processConfigHandler) HandleConfigStage(ctx context.Context, req cloud.EdgeConfigStageRequest, client interface {
+	EmitConfigStageResult(cloud.EdgeConfigStageResult) error
+}) {
 	store, err := configurationstore.NewStore(h.configPath)
 	if err != nil {
 		_ = client.EmitConfigStageResult(cloud.EdgeConfigStageResult{
@@ -488,4 +492,3 @@ func (h processConfigHandler) HandleConfigStage(ctx context.Context, req cloud.E
 		Success:     true,
 	})
 }
-

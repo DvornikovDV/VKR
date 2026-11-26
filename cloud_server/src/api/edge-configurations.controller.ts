@@ -1,5 +1,6 @@
 import { type Response } from 'express';
 import { type AuthRequest } from './middlewares/auth.middleware';
+import { ENV } from '../config/env';
 import { edgeConfigurationsService } from '../services/edge-configurations.service';
 import crypto from 'crypto';
 import { generateEdgeSessionToken } from '../services/edge-lifecycle.domain';
@@ -29,15 +30,26 @@ export class EdgeConfigurationsController {
             const requestedBy = req.user!.userId;
             const payloadFingerprint = crypto.createHash('sha256').update(yamlPayload).digest('hex');
 
-            // Fetch EdgeServer to get pollingEnabled state
-            const edgeServer = await EdgeServer.findById(edgeId).select('pollingEnabled').lean().exec();
+            // Fetch EdgeServer to get pollingEnabled state and current credential version
+            const edgeServer = await EdgeServer.findById(edgeId)
+                .select('pollingEnabled persistentCredential.version')
+                .lean<{
+                    pollingEnabled?: boolean;
+                    persistentCredential?: { version?: number } | null;
+                } | null>()
+                .exec();
             const pollingEnabled = edgeServer?.pollingEnabled !== false;
+            const tokenTtl = ENV.EDGE_SESSION_TOKEN_TTL ?? '15m';
 
             // Send configuration to Edge Supervisor via shared HTTP client
             const supervisorResult = await applyEdgeConfigToSupervisor({
                 edgeId,
                 yamlPayload,
-                sessionToken: generateEdgeSessionToken(edgeId, '30d'),
+                sessionToken: generateEdgeSessionToken(
+                    edgeId,
+                    tokenTtl,
+                    edgeServer?.persistentCredential?.version,
+                ),
                 pollingEnabled,
             });
 

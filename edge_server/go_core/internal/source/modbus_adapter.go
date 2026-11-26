@@ -157,17 +157,17 @@ func buildModbusChunks(mappings []modbusMetricMapping) []modbusChunk {
 				}
 				continue
 			}
-			
+
 			metricEnd := m.address + length
 			chunkEnd := currentChunk.address + currentChunk.length
-			
+
 			var gap uint16
 			if m.address > chunkEnd {
 				gap = m.address - chunkEnd
 			} else {
 				gap = 0
 			}
-			
+
 			newLength := currentChunk.length
 			if metricEnd > chunkEnd {
 				newLength = metricEnd - currentChunk.address
@@ -626,7 +626,7 @@ func (a *modbusAdapter) pollOnceResult() (modbusPollResult, error) {
 
 		for _, mapping := range chunk.metrics {
 			offset := (mapping.address - chunk.address) * 2
-			
+
 			length := uint16(2)
 			if mapping.dataType == modbusDataTypeUint32 || mapping.dataType == modbusDataTypeInt32 || mapping.dataType == modbusDataTypeFloat32 {
 				length = 4

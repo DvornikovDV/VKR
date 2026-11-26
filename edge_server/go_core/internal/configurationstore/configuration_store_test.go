@@ -125,5 +125,3 @@ sources:
 		t.Fatal("expected error on candidate identity mismatch")
 	}
 }
-
-

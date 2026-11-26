@@ -578,5 +578,5 @@ func runRuntimeCommand(t *testing.T, timeout time.Duration, binaryPath string, a
 	return err, stdout.String(), stderr.String()
 }
 
-func (t *t026BlockedTransport) OnConfigStage(f func(any)) {}
+func (t *t026BlockedTransport) OnConfigStage(f func(any))    {}
 func (t *t026BlockedTransport) OnConfigValidate(f func(any)) {}

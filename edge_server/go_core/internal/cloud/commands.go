@@ -108,7 +108,7 @@ func ParseExecuteCommand(raw any, expectedEdgeID string) ParseExecuteCommandOutc
 	if cmd.RequestID == "" {
 		return ParseExecuteCommandOutcome{ProtocolError: fmt.Errorf("requestId is required")}
 	}
-	
+
 	outcome := ParseExecuteCommandOutcome{RequestID: cmd.RequestID}
 
 	if cmd.EdgeID == "" {

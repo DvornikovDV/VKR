@@ -2824,7 +2824,7 @@ func (c *fakeModbusClient) ReadBytes(address uint16, quantity uint16, registerTy
 		key := modbusReadKey{address: address + i, registerType: registerType}
 		var err error
 		var val uint16
-		
+
 		if sequence := c.readErrSequences[key]; len(sequence) > 0 {
 			err = sequence[0]
 			c.readErrSequences[key] = sequence[1:]
@@ -2848,7 +2848,6 @@ func (c *fakeModbusClient) ReadBytes(address uint16, quantity uint16, registerTy
 	}
 	return bytes, nil
 }
-
 
 func (c *fakeModbusClient) WriteRegister(address uint16, value uint16) error {
 	c.mu.Lock()

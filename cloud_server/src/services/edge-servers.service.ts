@@ -12,9 +12,11 @@ import {
 import { Telemetry } from '../models/Telemetry';
 import { User } from '../models/User';
 import { EdgeConfiguration } from '../models/EdgeConfiguration';
+import { ENV } from '../config/env';
 import { AppError } from '../api/middlewares/error.middleware';
 import { DiagramBindingsService } from './diagram-bindings.service';
-import { ENV } from '../config/env';
+import { edgeConfigurationsService } from './edge-configurations.service';
+import { applyEdgeConfigToSupervisor, stopEdgeInSupervisor } from './supervisor-client.service';
 import type {
     AdminEdgeServerRecord,
     EdgeAvailabilityRecord,
@@ -26,6 +28,7 @@ import type {
 } from '../types';
 import {
     blockEdgeAggregate,
+    generateEdgeSessionToken,
     generatePersistentCredentialSecret,
     hashPersistentCredentialSecret,
     registerEdgeAggregate,
@@ -574,6 +577,7 @@ async function blockEdgeServer(edgeIdStr: string, adminIdStr: string): Promise<{
     });
     applyAggregateState(edge, aggregate);
     await edge.save();
+    await stopEdgeInSupervisor(edgeIdStr);
 
     return {
         edge: mapEdgeToAdminProjection(edge.toObject() as EdgeProjectionInput),
@@ -603,6 +607,24 @@ async function unblockEdgeServer(edgeIdStr: string, adminIdStr: string): Promise
 
     applyAggregateState(edge, aggregate);
     await edge.save();
+
+    if (ENV.SUPERVISOR_INTERNAL_URL?.trim()) {
+        const acceptedConfig = await edgeConfigurationsService.getAcceptedConfiguration(edge._id);
+        if (acceptedConfig && acceptedConfig.lifecycleState === 'applied') {
+            const tokenTtl = ENV.EDGE_SESSION_TOKEN_TTL ?? '15m';
+            const sessionToken = generateEdgeSessionToken(
+                edge._id.toString(),
+                tokenTtl,
+                aggregate.persistentCredential?.version,
+            );
+            await applyEdgeConfigToSupervisor({
+                edgeId: edge._id.toString(),
+                yamlPayload: acceptedConfig.payload,
+                sessionToken,
+                pollingEnabled: edge.pollingEnabled !== false,
+            });
+        }
+    }
 
     return {
         edge: mapEdgeToAdminProjection(edge.toObject() as EdgeProjectionInput),
@@ -778,14 +800,7 @@ async function deleteEdgeServer(edgeIdStr: string, adminIdStr: string): Promise<
         throw new AppError('Edge server not found', 404);
     }
 
-    if (ENV.SUPERVISOR_INTERNAL_URL) {
-        try {
-            const controllerUrl = `${ENV.SUPERVISOR_INTERNAL_URL}/api/internal/supervisor/stop/${edgeIdStr}`;
-            await fetch(controllerUrl, { method: 'DELETE' });
-        } catch (err) {
-            console.warn(`[edge-servers] Failed to reach Supervisor to stop process for edge ${edgeIdStr}. Proceeding with DB cleanup. Error:`, err);
-        }
-    }
+    await stopEdgeInSupervisor(edgeIdStr);
 
     await EdgeServer.findByIdAndDelete(edgeId).exec();
     await EdgeConfiguration.deleteMany({ edgeId }).exec();

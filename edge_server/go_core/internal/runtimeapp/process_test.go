@@ -764,7 +764,6 @@ func assertCloudLifecycleUnchanged(t *testing.T, before runtime.SessionStateSnap
 	}
 }
 
-
 func mockSourceFactories() source.FactoryRegistry {
 	return source.FactoryRegistry{
 		mockadapter.Kind: func() (source.Adapter, error) {
@@ -2321,4 +2320,3 @@ func TestNewManagedRejectsEmptyEdgeID(t *testing.T) {
 		t.Fatalf("expected edgeId error, got %v", err)
 	}
 }
-

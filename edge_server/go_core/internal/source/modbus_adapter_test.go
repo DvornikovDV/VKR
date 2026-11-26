@@ -187,8 +187,8 @@ func TestBuildModbusChunks(t *testing.T) {
 		// Device 1, holding registers
 		{deviceID: "dev1", metric: "m1", registerType: modbus.HOLDING_REGISTER, address: 10, dataType: modbusDataTypeUint16, maxGap: 5},
 		{deviceID: "dev1", metric: "m2", registerType: modbus.HOLDING_REGISTER, address: 12, dataType: modbusDataTypeFloat32, maxGap: 5}, // spans 12, 13
-		{deviceID: "dev1", metric: "m3", registerType: modbus.HOLDING_REGISTER, address: 18, dataType: modbusDataTypeUint16, maxGap: 5}, // 18 - 13 = 5 (within gap)
-		{deviceID: "dev1", metric: "m4", registerType: modbus.HOLDING_REGISTER, address: 30, dataType: modbusDataTypeUint16, maxGap: 5}, // 30 - 18 = 12 (exceeds gap, new chunk)
+		{deviceID: "dev1", metric: "m3", registerType: modbus.HOLDING_REGISTER, address: 18, dataType: modbusDataTypeUint16, maxGap: 5},  // 18 - 13 = 5 (within gap)
+		{deviceID: "dev1", metric: "m4", registerType: modbus.HOLDING_REGISTER, address: 30, dataType: modbusDataTypeUint16, maxGap: 5},  // 30 - 18 = 12 (exceeds gap, new chunk)
 		// Device 1, input registers
 		{deviceID: "dev1", metric: "m5", registerType: modbus.INPUT_REGISTER, address: 10, dataType: modbusDataTypeUint16, maxGap: 5},
 		// Device 2, holding registers, maxGap 0
@@ -264,9 +264,9 @@ func TestConvertModbusValue_32Bit(t *testing.T) {
 				byteOrder: tc.byteOrder,
 				scale:     1.0,
 			}
-			
+
 			val, err := convertModbusValue(tc.bytes, mapping)
-			
+
 			// Check if we expect an error
 			if tc.wantErr != "" {
 				if err == nil {
@@ -277,7 +277,7 @@ func TestConvertModbusValue_32Bit(t *testing.T) {
 				}
 				return
 			}
-			
+
 			num, ok := numberAsFloat64(val)
 			if !ok {
 				t.Fatalf("expected number, got %T (%v)", val, val)
@@ -326,18 +326,18 @@ func TestExecuteCommand_32Bit(t *testing.T) {
 				dataType:           tc.dataType,
 				byteOrder:          tc.byteOrder,
 			}
-			// In T009 we will add dataType and byteOrder to modbusCommandMapping. 
+			// In T009 we will add dataType and byteOrder to modbusCommandMapping.
 			// We can inject them here for testing if we assume they'll be added.
-			
+
 			// We expect modbusCommandWriteValue to return ([]byte, any, error) for 32-bit types.
 			// Currently it returns (uint16, any, error), so this will fail compilation, which is RED.
 			writeValue, _, err := modbusCommandWriteValue(mapping, tc.val)
 			if err != nil {
 				t.Fatalf("unexpected error: %v", err)
 			}
-			
+
 			bytesVal := writeValue
-			
+
 			if len(bytesVal) != len(tc.expected) {
 				t.Fatalf("expected len %d, got %d", len(tc.expected), len(bytesVal))
 			}
