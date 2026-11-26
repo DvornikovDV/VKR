@@ -96,12 +96,18 @@ func (m *mockAdapter) WriteSingleRegister(ctx context.Context, address uint16, v
 }
 
 type mockCloudClient struct {
-	resp *supervisor.NodeConfigsResponseDTO
-	err  error
+	resp            *supervisor.NodeConfigsResponseDTO
+	err             error
+	refreshToken    string
+	refreshTokenErr error
 }
 
 func (m *mockCloudClient) FetchConfigs(ctx context.Context, vpsNodeID string, infraToken string) (*supervisor.NodeConfigsResponseDTO, error) {
 	return m.resp, m.err
+}
+
+func (m *mockCloudClient) RefreshSessionToken(ctx context.Context, vpsNodeID string, infraToken string, edgeID string) (string, error) {
+	return m.refreshToken, m.refreshTokenErr
 }
 
 func TestSupervisor_SpawnMultipleContexts(t *testing.T) {
