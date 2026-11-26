@@ -6,6 +6,7 @@ import (
 	"encoding/hex"
 	"encoding/json"
 	"fmt"
+	"strings"
 	"time"
 
 	"edge_server/go_core/internal/cloud"
@@ -29,12 +30,59 @@ type Process struct {
 	sourceConfigRevision string
 }
 
+type processModeOptions struct {
+	edgeID                    string
+	businessCfg               config.BusinessConfig
+	reconnectCfg              config.ReconnectConfig
+	configRevision            string
+	persistRuntimeState       bool
+	stateDir                  string
+	enableConfigEventHandlers bool
+	standaloneConfig          config.Config
+	configPath                string
+}
+
+func standaloneProcessModeOptions(cfg config.Config, configPath string, configRevision string) processModeOptions {
+	return processModeOptions{
+		edgeID:                    cfg.Runtime.EdgeID,
+		businessCfg:               cfg.ToBusiness(),
+		reconnectCfg:              cfg.Cloud.Reconnect,
+		configRevision:            configRevision,
+		persistRuntimeState:       true,
+		stateDir:                  cfg.Runtime.StateDir,
+		enableConfigEventHandlers: true,
+		standaloneConfig:          cfg,
+		configPath:                configPath,
+	}
+}
+
+func managedProcessModeOptions(edgeID string, cfg config.BusinessConfig, reconnectCfg config.ReconnectConfig, configRevision string) processModeOptions {
+	return processModeOptions{
+		edgeID:                    strings.TrimSpace(edgeID),
+		businessCfg:               cfg,
+		reconnectCfg:              reconnectCfg,
+		configRevision:            configRevision,
+		persistRuntimeState:       false,
+		enableConfigEventHandlers: false,
+	}
+}
+
 func New(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, sessionToken string, pollingEnabled bool) (*Process, error) {
-	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, productionSourceFactories(), sessionToken, pollingEnabled)
+	return newWithSourceFactories(ctx, standaloneProcessModeOptions(cfg, configPath, configRevision), transport, productionSourceFactories(), sessionToken, pollingEnabled)
 }
 
 func NewWithSourceFactoriesForTest(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, sessionToken string, pollingEnabled bool, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
-	return newWithSourceFactories(ctx, cfg, configPath, configRevision, transport, factories, sessionToken, pollingEnabled, bridgeOpts...)
+	return newWithSourceFactories(ctx, standaloneProcessModeOptions(cfg, configPath, configRevision), transport, factories, sessionToken, pollingEnabled, bridgeOpts...)
+}
+
+// NewManaged creates a Supervisor-managed runtime process without disk state persistence or legacy WebSocket config handlers.
+func NewManaged(ctx context.Context, edgeID string, cfg config.BusinessConfig, reconnectCfg config.ReconnectConfig, configRevision string, transport cloud.Transport, sessionToken string, pollingEnabled bool) (*Process, error) {
+	return newWithSourceFactories(ctx, managedProcessModeOptions(edgeID, cfg, reconnectCfg, configRevision), transport, productionSourceFactories(), sessionToken, pollingEnabled)
+}
+
+// NewManagedWithSourceFactoriesForTest creates a Supervisor-managed runtime process with custom source factories for tests.
+func NewManagedWithSourceFactoriesForTest(ctx context.Context, edgeID string, cfg config.BusinessConfig, reconnectCfg config.ReconnectConfig, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, sessionToken string, pollingEnabled bool, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
+	return newWithSourceFactories(ctx, managedProcessModeOptions(edgeID, cfg, reconnectCfg, configRevision), transport, factories, sessionToken, pollingEnabled, bridgeOpts...)
 }
 
 func productionSourceFactories() source.FactoryRegistry {
@@ -48,7 +96,7 @@ func productionSourceFactories() source.FactoryRegistry {
 	}
 }
 
-func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath string, configRevision string, transport cloud.Transport, factories source.FactoryRegistry, sessionToken string, pollingEnabled bool, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
+func newWithSourceFactories(ctx context.Context, opts processModeOptions, transport cloud.Transport, factories source.FactoryRegistry, sessionToken string, pollingEnabled bool, bridgeOpts ...runtime.CommandBridgeOption) (*Process, error) {
 	if ctx == nil {
 		return nil, fmt.Errorf("runtime app context is required")
 	}
@@ -61,15 +109,20 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 	if sessionToken == "" {
 		return nil, fmt.Errorf("runtime app session token is required")
 	}
-	if err := state.EnsureRuntimePersistenceBoundaries(cfg.Runtime.StateDir); err != nil {
-		return nil, fmt.Errorf("initialize runtime persistence boundaries: %w", err)
+	if strings.TrimSpace(opts.edgeID) == "" {
+		return nil, fmt.Errorf("runtime app edgeId is required")
+	}
+	if opts.persistRuntimeState {
+		if err := state.EnsureRuntimePersistenceBoundaries(opts.stateDir); err != nil {
+			return nil, fmt.Errorf("initialize runtime persistence boundaries: %w", err)
+		}
 	}
 
 	runner := runtime.NewWithTransport(transport)
 	reconnectPolicy, err := runtime.NewReconnectPolicy(runtime.ReconnectPolicyConfig{
-		BaseDelay:   time.Duration(cfg.Cloud.Reconnect.BaseDelayMs) * time.Millisecond,
-		MaxDelay:    time.Duration(cfg.Cloud.Reconnect.MaxDelayMs) * time.Millisecond,
-		MaxAttempts: cfg.Cloud.Reconnect.MaxAttempts,
+		BaseDelay:   time.Duration(opts.reconnectCfg.BaseDelayMs) * time.Millisecond,
+		MaxDelay:    time.Duration(opts.reconnectCfg.MaxDelayMs) * time.Millisecond,
+		MaxAttempts: opts.reconnectCfg.MaxAttempts,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("create runtime reconnect policy: %w", err)
@@ -78,27 +131,29 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 		return nil, fmt.Errorf("bind runtime reconnect policy: %w", err)
 	}
 	bootstrap := runtime.NewBootstrapSession(runner)
-	runtimeStore := state.NewRuntimeStateStore(cfg.Runtime.StateDir)
-	if _, _, err := runtimeStore.Load(); err != nil {
-		return nil, fmt.Errorf("load existing runtime-state boundary: %w", err)
-	}
-	statusStore := state.NewStatusStore(cfg.Runtime.StateDir)
-	if _, _, err := statusStore.Load(); err != nil {
-		return nil, fmt.Errorf("load existing status snapshot: %w", err)
-	}
 	sources := source.NewManager(ctx, factories)
-	if err := runner.BindRuntimeStateStore(runtimeStatusProjector{
-		runtimeStore: runtimeStore,
-		statusStore:  statusStore,
-		sources:      sources,
-	}); err != nil {
-		return nil, fmt.Errorf("bind runtime-state store: %w", err)
+	if opts.persistRuntimeState {
+		runtimeStore := state.NewRuntimeStateStore(opts.stateDir)
+		if _, _, err := runtimeStore.Load(); err != nil {
+			return nil, fmt.Errorf("load existing runtime-state boundary: %w", err)
+		}
+		statusStore := state.NewStatusStore(opts.stateDir)
+		if _, _, err := statusStore.Load(); err != nil {
+			return nil, fmt.Errorf("load existing status snapshot: %w", err)
+		}
+		if err := runner.BindRuntimeStateStore(runtimeStatusProjector{
+			runtimeStore: runtimeStore,
+			statusStore:  statusStore,
+			sources:      sources,
+		}); err != nil {
+			return nil, fmt.Errorf("bind runtime-state store: %w", err)
+		}
 	}
-	if err := bootstrap.LoadSessionToken(cfg.Runtime.EdgeID, sessionToken); err != nil {
+	if err := bootstrap.LoadSessionToken(opts.edgeID, sessionToken); err != nil {
 		return nil, fmt.Errorf("load session token into runtime: %w", err)
 	}
 
-	definitions := source.DefinitionsFromConfig(cfg.Sources)
+	definitions := source.DefinitionsFromConfig(opts.businessCfg.Sources)
 
 	pollingStart := func(pollCtx context.Context) (<-chan struct{}, error) {
 		if _, err := sources.ApplyDefinitions(definitions); err != nil {
@@ -118,7 +173,7 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 	if err := runner.BindPolling(pollingStart, pollingEnabled); err != nil {
 		return nil, err
 	}
-	capabilitiesCatalog, err := runtime.BuildCapabilitiesCatalog(cfg.Runtime.EdgeID, definitions)
+	capabilitiesCatalog, err := runtime.BuildCapabilitiesCatalog(opts.edgeID, definitions)
 	if err != nil {
 		return nil, fmt.Errorf("build capabilities catalog: %w", err)
 	}
@@ -129,12 +184,12 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 	if err != nil {
 		return nil, fmt.Errorf("calculate source config revision: %w", err)
 	}
-	if err := runner.ConfigureRuntimeState(cfg.Runtime.EdgeID, sourceConfigRevision); err != nil {
+	if err := runner.ConfigureRuntimeState(opts.edgeID, sourceConfigRevision); err != nil {
 		return nil, fmt.Errorf("initialize runtime-state snapshot: %w", err)
 	}
 
 	bridge, err := runtime.NewCommandBridge(runtime.CommandBridgeConfig{
-		EdgeID:   cfg.Runtime.EdgeID,
+		EdgeID:   opts.edgeID,
 		Executor: &sourceManagerExecutor{sources: sources},
 	}, bridgeOpts...)
 	if err != nil {
@@ -144,44 +199,46 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 		return nil, fmt.Errorf("bind runtime command bridge: %w", err)
 	}
 
-	if err := runner.BindConfigurationHandler(processConfigHandler{
-		expectedEdgeID: cfg.Runtime.EdgeID,
-		activeConfig:   cfg,
-		configPath:     configPath,
-	}); err != nil {
-		return nil, fmt.Errorf("bind runtime configuration handler: %w", err)
+	if opts.enableConfigEventHandlers {
+		if err := runner.BindConfigurationHandler(processConfigHandler{
+			expectedEdgeID: opts.edgeID,
+			activeConfig:   opts.standaloneConfig,
+			configPath:     opts.configPath,
+		}); err != nil {
+			return nil, fmt.Errorf("bind runtime configuration handler: %w", err)
+		}
 	}
-	runner.BindAppliedConfigRevision(configRevision)
+	runner.BindAppliedConfigRevision(opts.configRevision)
 
 	readingDispatcher, err := runtime.NewReadingDispatcher(sources.Readings())
 	if err != nil {
 		return nil, fmt.Errorf("create runtime reading dispatcher: %w", err)
 	}
-	telemetryReadings, err := readingDispatcher.AddConsumer("telemetry", cfg.Batch.MaxReadings)
+	telemetryReadings, err := readingDispatcher.AddConsumer("telemetry", opts.businessCfg.Batch.MaxReadings)
 	if err != nil {
 		return nil, fmt.Errorf("bind telemetry reading consumer: %w", err)
 	}
-	statusRecoveryReadings, err := readingDispatcher.AddConsumer("runtime-status-recovery", cfg.Batch.MaxReadings)
+	statusRecoveryReadings, err := readingDispatcher.AddConsumer("runtime-status-recovery", opts.businessCfg.Batch.MaxReadings)
 	if err != nil {
 		return nil, fmt.Errorf("bind runtime status recovery reading consumer: %w", err)
 	}
 	if err := runner.BindTelemetryReadings(
 		ctx,
 		telemetryReadings,
-		cfg.Batch.IntervalMs,
-		cfg.Batch.MaxReadings,
+		opts.businessCfg.Batch.IntervalMs,
+		opts.businessCfg.Batch.MaxReadings,
 	); err != nil {
 		return nil, fmt.Errorf("bind runtime telemetry path: %w", err)
 	}
 	var alarmDetector *runtime.AlarmDetector
-	if len(cfg.Alarms) > 0 {
-		alarmReadings, err := readingDispatcher.AddConsumer("alarm-detector", cfg.Batch.MaxReadings)
+	if len(opts.businessCfg.Alarms) > 0 {
+		alarmReadings, err := readingDispatcher.AddConsumer("alarm-detector", opts.businessCfg.Batch.MaxReadings)
 		if err != nil {
 			return nil, fmt.Errorf("bind alarm reading consumer: %w", err)
 		}
 		alarmDetector, err = runner.BindAlarmReadings(ctx, alarmReadings, runtime.AlarmDetectorConfig{
-			EdgeID: cfg.Runtime.EdgeID,
-			Rules:  cfg.Alarms,
+			EdgeID: opts.edgeID,
+			Rules:  opts.businessCfg.Alarms,
 		})
 		if err != nil {
 			return nil, fmt.Errorf("bind runtime alarm detector path: %w", err)
@@ -196,7 +253,7 @@ func newWithSourceFactories(ctx context.Context, cfg config.Config, configPath s
 		Sources:              sources,
 		ReadingDispatcher:    readingDispatcher,
 		AlarmDetector:        alarmDetector,
-		expectedEdgeID:       cfg.Runtime.EdgeID,
+		expectedEdgeID:       opts.edgeID,
 		sourceConfigRevision: sourceConfigRevision,
 	}, nil
 }

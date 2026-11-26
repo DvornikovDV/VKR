@@ -1991,3 +1991,334 @@ func TestProcessCleanShutdownOnContextCancellation(t *testing.T) {
 	}
 }
 
+type managedProbeTransport struct {
+	*signalingTransport
+	mu                sync.Mutex
+	configStage       func(any)
+	validateRegisterN int
+	stageRegisterN    int
+	recorded          []emittedEvent
+}
+
+func newManagedProbeTransport() *managedProbeTransport {
+	return &managedProbeTransport{
+		signalingTransport: &signalingTransport{resultCh: make(chan emittedEvent, 32)},
+	}
+}
+
+func (t *managedProbeTransport) Emit(event string, payload any) error {
+	if err := t.signalingTransport.Emit(event, payload); err != nil {
+		return err
+	}
+	t.mu.Lock()
+	t.recorded = append(t.recorded, emittedEvent{Event: event, Payload: payload})
+	t.mu.Unlock()
+	return nil
+}
+
+func (t *managedProbeTransport) RecordedEvents() []emittedEvent {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	out := make([]emittedEvent, len(t.recorded))
+	copy(out, t.recorded)
+	return out
+}
+
+func (t *managedProbeTransport) OnConfigValidate(handler func(any)) {
+	t.mu.Lock()
+	t.validateRegisterN++
+	t.mu.Unlock()
+	t.signalingTransport.OnConfigValidate(handler)
+}
+
+func (t *managedProbeTransport) OnConfigStage(handler func(any)) {
+	t.mu.Lock()
+	t.stageRegisterN++
+	t.configStage = handler
+	t.mu.Unlock()
+}
+
+func (t *managedProbeTransport) InjectConfigStage(payload any) {
+	t.mu.Lock()
+	handler := t.configStage
+	t.mu.Unlock()
+	if handler != nil {
+		handler(payload)
+	}
+}
+
+func (t *managedProbeTransport) ConfigHandlerRegistrations() (validateCount int, stageCount int) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.validateRegisterN, t.stageRegisterN
+}
+
+func TestNewManagedBindsSupervisorEdgeIDWithoutDiskPersistenceOrConfigHandlers(t *testing.T) {
+	workDir := t.TempDir()
+	t.Chdir(workDir)
+
+	const (
+		supervisorEdgeID = "edge-supervisor-ctx-1"
+		configRevision   = "rev-managed-001"
+	)
+
+	enabled := true
+	trigger := 30.0
+	clear := 28.0
+	businessCfg := config.BusinessConfig{
+		Batch: config.BatchConfig{
+			IntervalMs:  50,
+			MaxReadings: 10,
+		},
+		Logging: config.LoggingConfig{
+			Level: "info",
+		},
+		Sources: []config.PollingSourceDefinition{
+			{
+				SourceID:       "mock-source-1",
+				AdapterKind:    "mock",
+				Enabled:        true,
+				PollIntervalMs: 1000,
+				Connection:     map[string]any{"port": "COM1"},
+				Devices: []config.LocalDeviceDefinition{
+					{
+						DeviceID: "pump-02",
+						Address:  map[string]any{"slaveId": 2},
+						Metrics: []config.MetricDefinition{
+							{Metric: "pressure", ValueType: "number"},
+						},
+					},
+				},
+			},
+			{
+				SourceID:       "mock-cmd-source",
+				AdapterKind:    "mock-cmd",
+				Enabled:        true,
+				PollIntervalMs: 1000,
+				Connection:     map[string]any{"port": "COM2"},
+				Devices: []config.LocalDeviceDefinition{
+					{
+						DeviceID: "pump-01",
+						Address:  map[string]any{"slaveId": 1},
+						Metrics: []config.MetricDefinition{
+							{Metric: "status", ValueType: "boolean"},
+						},
+						Commands: []config.CommandDefinition{
+							{Command: "set_bool", ReportedMetric: "status"},
+						},
+					},
+				},
+			},
+		},
+		Alarms: []config.AlarmRuleDefinition{
+			{
+				RuleID:           "pressure_high_warning",
+				Enabled:          &enabled,
+				SourceID:         "mock-source-1",
+				DeviceID:         "pump-02",
+				Metric:           "pressure",
+				ConditionType:    "high",
+				TriggerThreshold: &trigger,
+				ClearThreshold:   &clear,
+				Severity:         "warning",
+				Label:            "High pressure",
+			},
+		},
+	}
+
+	reconnectCfg := config.ReconnectConfig{
+		BaseDelayMs: 10,
+		MaxDelayMs:  50,
+		MaxAttempts: 2,
+	}
+
+	cmdAdapter, cmdFactories := newCommandCapableSetup()
+	factories := mockSourceFactories()
+	for kind, factory := range cmdFactories {
+		factories[kind] = factory
+	}
+
+	transport := newManagedProbeTransport()
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	process, err := NewManagedWithSourceFactoriesForTest(
+		ctx,
+		supervisorEdgeID,
+		businessCfg,
+		reconnectCfg,
+		configRevision,
+		transport,
+		factories,
+		"managed-session-token",
+		true,
+	)
+	if err != nil {
+		t.Fatalf("construct managed runtime process: %v", err)
+	}
+	defer process.Sources.ApplyDefinitions(nil)
+
+	if process.expectedEdgeID != supervisorEdgeID {
+		t.Fatalf("expected process.expectedEdgeID=%q, got %q", supervisorEdgeID, process.expectedEdgeID)
+	}
+	if got := process.Runner.StateSnapshot().EdgeID; got != supervisorEdgeID {
+		t.Fatalf("expected ConfigureRuntimeState EdgeID=%q, got %q", supervisorEdgeID, got)
+	}
+	if bridge := process.Runner.CurrentCommandBridge(); bridge == nil || bridge.EdgeID() != supervisorEdgeID {
+		t.Fatalf("expected CommandBridge EdgeID=%q, got %+v", supervisorEdgeID, bridge)
+	}
+	if handler := process.Runner.CurrentConfigurationHandler(); handler != nil {
+		t.Fatalf("expected managed mode not to bind processConfigHandler, got %T", handler)
+	}
+	if process.AlarmDetector == nil {
+		t.Fatal("expected managed mode with alarm rules to bind AlarmDetector")
+	}
+
+	runDone := make(chan error, 1)
+	go func() {
+		runDone <- process.Runner.Run(ctx)
+	}()
+
+	catalogEmitted := waitForEmittedEvent(t, transport.resultCh, string(cloud.EdgeEventCapabilitiesCatalog), 2*time.Second)
+	catalog, ok := catalogEmitted.Payload.(cloud.EdgeCapabilitiesCatalog)
+	if !ok {
+		t.Fatalf("expected EdgeCapabilitiesCatalog payload, got %T", catalogEmitted.Payload)
+	}
+	if catalog.EdgeServerID != supervisorEdgeID {
+		t.Fatalf("expected CapabilitiesCatalog EdgeServerID=%q, got %q", supervisorEdgeID, catalog.EdgeServerID)
+	}
+
+	appliedEmitted := waitForEmittedEvent(t, transport.resultCh, string(cloud.EdgeEventConfigApplied), 2*time.Second)
+	applied, ok := appliedEmitted.Payload.(cloud.EdgeConfigApplied)
+	if !ok {
+		t.Fatalf("expected EdgeConfigApplied payload, got %T", appliedEmitted.Payload)
+	}
+	if applied.EdgeID != supervisorEdgeID || applied.Revision != configRevision {
+		t.Fatalf("unexpected EdgeConfigApplied payload: %+v", applied)
+	}
+
+	waitForTrustedRuntimeState(t, process.Runner, 2*time.Second)
+	if got := process.Runner.StateSnapshot().EdgeID; got != supervisorEdgeID {
+		t.Fatalf("expected BootstrapSession trusted EdgeID=%q, got %q", supervisorEdgeID, got)
+	}
+
+	validateRegs, stageRegs := transport.ConfigHandlerRegistrations()
+	if validateRegs != 0 || stageRegs != 0 {
+		t.Fatalf("expected zero config handler registrations in managed mode, got validate=%d stage=%d", validateRegs, stageRegs)
+	}
+
+	transport.InjectConfigValidate(map[string]any{
+		"operationId": "op-managed-validate",
+		"edgeId":      supervisorEdgeID,
+		"revision":    "rev-next",
+		"payloadYaml": "batch:\n  intervalMs: 1000\n",
+	})
+	transport.InjectConfigStage(map[string]any{
+		"operationId": "op-managed-stage",
+		"edgeId":      supervisorEdgeID,
+		"revision":    "rev-next",
+		"payloadYaml": "batch:\n  intervalMs: 1000\n",
+	})
+
+	transport.InjectExecuteCommand(map[string]any{
+		"requestId":   "req-managed-001",
+		"edgeId":      supervisorEdgeID,
+		"deviceId":    "pump-01",
+		"commandType": "set_bool",
+		"payload":     map[string]any{"value": true},
+	})
+	cmdEmitted := waitForEmittedEvent(t, transport.resultCh, "command_result", 2*time.Second)
+	rawCmd, err := json.Marshal(cmdEmitted.Payload)
+	if err != nil {
+		t.Fatalf("marshal command_result: %v", err)
+	}
+	var cmdResult cloud.CommandResult
+	if err := json.Unmarshal(rawCmd, &cmdResult); err != nil {
+		t.Fatalf("unmarshal command_result: %v", err)
+	}
+	if cmdResult.EdgeID != supervisorEdgeID || cmdResult.Status != cloud.CommandStatusConfirmed {
+		t.Fatalf("unexpected managed command_result: %+v", cmdResult)
+	}
+	if len(cmdAdapter.Calls()) != 1 {
+		t.Fatalf("expected 1 command adapter call, got %d", len(cmdAdapter.Calls()))
+	}
+
+	control, err := process.Sources.MockControl("mock-source-1")
+	if err != nil {
+		t.Fatalf("get mock source control: %v", err)
+	}
+	if err := control.EmitReading(source.RawReading{
+		DeviceID: "pump-02",
+		Metric:   "pressure",
+		Value:    35.0,
+		TS:       2001,
+	}); err != nil {
+		t.Fatalf("emit alarm reading: %v", err)
+	}
+	alarmEmitted := waitForEmittedEvent(t, transport.resultCh, string(cloud.EdgeEventAlarmEvent), 2*time.Second)
+	alarmPayload, ok := alarmEmitted.Payload.(cloud.AlarmPayload)
+	if !ok {
+		t.Fatalf("expected AlarmPayload, got %T", alarmEmitted.Payload)
+	}
+	if alarmPayload.EdgeID != supervisorEdgeID {
+		t.Fatalf("expected AlarmDetector EdgeID=%q, got %q", supervisorEdgeID, alarmPayload.EdgeID)
+	}
+
+	if err := control.EmitFault(source.Fault{
+		Severity: source.SeverityError,
+		Code:     "modbus_read_failed",
+		Message:  "equipment unavailable",
+		TS:       2002,
+	}); err != nil {
+		t.Fatalf("emit source fault: %v", err)
+	}
+
+	assertNoEmittedEvent(t, transport.resultCh, string(cloud.EdgeEventConfigValidateResult), 100*time.Millisecond)
+	for _, e := range transport.RecordedEvents() {
+		if e.Event == string(cloud.EdgeEventConfigValidateResult) || e.Event == string(cloud.EdgeEventConfigStageResult) {
+			t.Fatalf("unexpected legacy config event emitted in managed mode: %+v", e)
+		}
+	}
+
+	for _, dir := range []string{workDir, filepath.Join(workDir, "state")} {
+		for _, fileName := range []string{"runtime-state.json", "status.json", "credential.json"} {
+			path := filepath.Join(dir, fileName)
+			if _, statErr := os.Stat(path); !errors.Is(statErr, os.ErrNotExist) {
+				t.Fatalf("managed mode must not create disk state file %s (stat err=%v)", path, statErr)
+			}
+		}
+	}
+
+	cancel()
+	select {
+	case err := <-runDone:
+		if err != nil {
+			t.Fatalf("runner returned error: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("Runner.Run did not exit after context cancellation")
+	}
+}
+
+func TestNewManagedRejectsEmptyEdgeID(t *testing.T) {
+	_, err := NewManagedWithSourceFactoriesForTest(
+		context.Background(),
+		"   ",
+		config.BusinessConfig{
+			Batch: config.BatchConfig{IntervalMs: 100, MaxReadings: 10},
+		},
+		config.ReconnectConfig{BaseDelayMs: 10, MaxDelayMs: 50, MaxAttempts: 1},
+		"",
+		noopTransport{},
+		mockSourceFactories(),
+		"managed-session-token",
+		true,
+	)
+	if err == nil {
+		t.Fatal("expected NewManagedWithSourceFactoriesForTest to reject empty edgeId")
+	}
+	if !strings.Contains(strings.ToLower(err.Error()), "edgeid") {
+		t.Fatalf("expected edgeId error, got %v", err)
+	}
+}
+
