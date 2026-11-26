@@ -2,11 +2,13 @@ package supervisor
 
 import (
 	"context"
+	"crypto/subtle"
 	"fmt"
 	"io"
 	"log"
 	"net/http"
 	"os"
+	"strings"
 	"sync"
 
 	"edge_server/go_core/internal/edgeconfig"
@@ -67,7 +69,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 	}
 
 	mux := http.NewServeMux()
-	mux.HandleFunc("DELETE /api/internal/supervisor/stop/{edgeId}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("DELETE /api/internal/supervisor/stop/{edgeId}", s.requireInfraAuth(func(w http.ResponseWriter, r *http.Request) {
 		edgeID := r.PathValue("edgeId")
 		if edgeID == "" {
 			http.Error(w, "missing edgeId", http.StatusBadRequest)
@@ -84,9 +86,9 @@ func (s *Supervisor) Start(ctx context.Context) error {
 		} else {
 			http.Error(w, "edgeId not found", http.StatusNotFound)
 		}
-	})
+	}))
 
-	mux.HandleFunc("POST /api/internal/supervisor/apply/{edgeId}", func(w http.ResponseWriter, r *http.Request) {
+	mux.HandleFunc("POST /api/internal/supervisor/apply/{edgeId}", s.requireInfraAuth(func(w http.ResponseWriter, r *http.Request) {
 		edgeID := r.PathValue("edgeId")
 		if edgeID == "" {
 			http.Error(w, "missing edgeId", http.StatusBadRequest)
@@ -135,7 +137,7 @@ func (s *Supervisor) Start(ctx context.Context) error {
 		s.cancels[edgeID] = cancelFunc
 		log.Printf("supervisor: spawned process for edgeId %q via apply", edgeID)
 		w.WriteHeader(http.StatusOK)
-	})
+	}))
 
 	s.internalServer = &http.Server{
 		Addr:    ":" + port,
@@ -169,4 +171,33 @@ func (s *Supervisor) Stop() error {
 	}
 
 	return nil
+}
+
+func (s *Supervisor) requireInfraAuth(next http.HandlerFunc) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		if s.infraToken == "" {
+			http.Error(w, "internal auth not configured", http.StatusInternalServerError)
+			return
+		}
+
+		const bearerPrefix = "Bearer "
+		authHeader := r.Header.Get("Authorization")
+		if !strings.HasPrefix(authHeader, bearerPrefix) {
+			http.Error(w, "missing or malformed Authorization header", http.StatusUnauthorized)
+			return
+		}
+
+		token := strings.TrimPrefix(authHeader, bearerPrefix)
+		if strings.TrimSpace(token) == "" {
+			http.Error(w, "missing or malformed Authorization header", http.StatusUnauthorized)
+			return
+		}
+
+		if subtle.ConstantTimeCompare([]byte(token), []byte(s.infraToken)) != 1 {
+			http.Error(w, "forbidden", http.StatusForbidden)
+			return
+		}
+
+		next(w, r)
+	}
 }

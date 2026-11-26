@@ -368,6 +368,7 @@ func TestSupervisor_InternalStopAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create request: %v", err)
 	}
+	req.Header.Set("Authorization", "Bearer secret")
 
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {
@@ -449,6 +450,7 @@ func TestSupervisor_InternalApplyAPI(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Failed to create request: %v", err)
 	}
+	req.Header.Set("Authorization", "Bearer secret")
 	req.Header.Set("X-Session-Token", "token-1")
 
 	resp, err := http.DefaultClient.Do(req)
@@ -532,6 +534,7 @@ func TestSupervisor_InternalApplyAPI_Negative(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to create request: %v", err)
 		}
+		req.Header.Set("Authorization", "Bearer secret")
 		// Intentionally omitting X-Session-Token header
 
 		resp, err := http.DefaultClient.Do(req)
@@ -551,6 +554,7 @@ func TestSupervisor_InternalApplyAPI_Negative(t *testing.T) {
 		if err != nil {
 			t.Fatalf("Failed to create request: %v", err)
 		}
+		req.Header.Set("Authorization", "Bearer secret")
 		req.Header.Set("X-Session-Token", "token-1")
 
 		resp, err := http.DefaultClient.Do(req)
@@ -587,6 +591,7 @@ sources:
 		if err != nil {
 			t.Fatalf("Failed to create request: %v", err)
 		}
+		req.Header.Set("Authorization", "Bearer secret")
 		req.Header.Set("X-Session-Token", "token-1")
 
 		resp, err := http.DefaultClient.Do(req)
@@ -627,6 +632,7 @@ sources:
 		if err != nil {
 			t.Fatalf("Failed to create request: %v", err)
 		}
+		req.Header.Set("Authorization", "Bearer secret")
 		req.Header.Set("X-Session-Token", "token-1")
 
 		resp, err := http.DefaultClient.Do(req)
@@ -668,6 +674,7 @@ sources:
 		if err != nil {
 			t.Fatalf("Failed to create request: %v", err)
 		}
+		req.Header.Set("Authorization", "Bearer secret")
 		req.Header.Set("X-Session-Token", "token-1")
 
 		resp, err := http.DefaultClient.Do(req)
@@ -685,4 +692,268 @@ sources:
 	if spawnerCalledCount != 0 {
 		t.Errorf("Expected spawner not to be called, got %d", spawnerCalledCount)
 	}
+}
+
+func TestSupervisor_InternalAPIAuth(t *testing.T) {
+	validBusiness := config.BusinessConfig{
+		Batch: config.BatchConfig{
+			IntervalMs:  10,
+			MaxReadings: 100,
+		},
+		Sources: []config.PollingSourceDefinition{
+			{
+				SourceID:       "src-1",
+				AdapterKind:    "mock1",
+				Enabled:        true,
+				PollIntervalMs: 10,
+				Devices: []config.LocalDeviceDefinition{
+					{
+						DeviceID: "dev-1",
+						Metrics: []config.MetricDefinition{
+							{Metric: "val", ValueType: "number"},
+						},
+					},
+				},
+			},
+		},
+	}
+	cfgRaw, err := yaml.Marshal(validBusiness)
+	if err != nil {
+		t.Fatalf("Failed to marshal config: %v", err)
+	}
+
+	t.Run("RejectsUnauthorizedAndLeavesStateUntouched", func(t *testing.T) {
+		os.Setenv("SUPERVISOR_INTERNAL_PORT", "18084")
+		defer os.Unsetenv("SUPERVISOR_INTERNAL_PORT")
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		mockCloud := &mockCloudClient{
+			resp: &supervisor.NodeConfigsResponseDTO{
+				Configs: []supervisor.EdgeConfigDTO{
+					{NodeID: "vps-1", EdgeID: "edge-1", Config: string(cfgRaw)},
+				},
+				Tokens: map[string]string{"edge-1": "token-1"},
+			},
+		}
+
+		var mu sync.Mutex
+		spawnerCalls := 0
+		cancelCalls := 0
+		spawner := func(ctx context.Context, cfg []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
+			mu.Lock()
+			spawnerCalls++
+			mu.Unlock()
+			return func() {
+				mu.Lock()
+				cancelCalls++
+				mu.Unlock()
+			}, nil
+		}
+
+		sup := supervisor.New(mockCloud, "vps-1", "secret-infra-token", spawner)
+		if err := sup.Start(ctx); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		defer sup.Stop()
+
+		time.Sleep(100 * time.Millisecond)
+
+		authCases := []struct {
+			name       string
+			authHeader string
+			wantStatus int
+		}{
+			{name: "MissingHeader", authHeader: "", wantStatus: http.StatusUnauthorized},
+			{name: "WrongScheme", authHeader: "Basic secret-infra-token", wantStatus: http.StatusUnauthorized},
+			{name: "MalformedBearerNoToken", authHeader: "Bearer", wantStatus: http.StatusUnauthorized},
+			{name: "MalformedBearerEmptyToken", authHeader: "Bearer   ", wantStatus: http.StatusUnauthorized},
+			{name: "MismatchToken", authHeader: "Bearer wrong-token", wantStatus: http.StatusForbidden},
+			{name: "PrefixMismatchToken", authHeader: "Bearer secret-infra-token-extra", wantStatus: http.StatusForbidden},
+		}
+
+		for _, tc := range authCases {
+			t.Run("Apply_"+tc.name, func(t *testing.T) {
+				req, err := http.NewRequest(http.MethodPost, "http://localhost:18084/api/internal/supervisor/apply/edge-1", strings.NewReader(string(cfgRaw)))
+				if err != nil {
+					t.Fatalf("Failed to create request: %v", err)
+				}
+				if tc.authHeader != "" {
+					req.Header.Set("Authorization", tc.authHeader)
+				}
+				req.Header.Set("X-Session-Token", "token-1")
+
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatalf("Request failed: %v", err)
+				}
+				defer resp.Body.Close()
+
+				if resp.StatusCode != tc.wantStatus {
+					b, _ := io.ReadAll(resp.Body)
+					t.Errorf("Expected status %d, got %d. Body: %s", tc.wantStatus, resp.StatusCode, string(b))
+				}
+			})
+
+			t.Run("Stop_"+tc.name, func(t *testing.T) {
+				req, err := http.NewRequest(http.MethodDelete, "http://localhost:18084/api/internal/supervisor/stop/edge-1", nil)
+				if err != nil {
+					t.Fatalf("Failed to create request: %v", err)
+				}
+				if tc.authHeader != "" {
+					req.Header.Set("Authorization", tc.authHeader)
+				}
+
+				resp, err := http.DefaultClient.Do(req)
+				if err != nil {
+					t.Fatalf("Request failed: %v", err)
+				}
+				defer resp.Body.Close()
+
+				if resp.StatusCode != tc.wantStatus {
+					b, _ := io.ReadAll(resp.Body)
+					t.Errorf("Expected status %d, got %d. Body: %s", tc.wantStatus, resp.StatusCode, string(b))
+				}
+			})
+		}
+
+		mu.Lock()
+		gotSpawnerCalls := spawnerCalls
+		gotCancelCalls := cancelCalls
+		mu.Unlock()
+		if gotSpawnerCalls != 1 {
+			t.Fatalf("Expected only initial startup spawner call (1), got %d", gotSpawnerCalls)
+		}
+		if gotCancelCalls != 0 {
+			t.Fatalf("Expected 0 cancel calls from rejected requests, got %d", gotCancelCalls)
+		}
+
+		// Authorized apply replaces running context cleanly
+		applyReq, err := http.NewRequest(http.MethodPost, "http://localhost:18084/api/internal/supervisor/apply/edge-1", strings.NewReader(string(cfgRaw)))
+		if err != nil {
+			t.Fatalf("Failed to create authorized apply request: %v", err)
+		}
+		applyReq.Header.Set("Authorization", "Bearer secret-infra-token")
+		applyReq.Header.Set("X-Session-Token", "token-2")
+		applyResp, err := http.DefaultClient.Do(applyReq)
+		if err != nil {
+			t.Fatalf("Authorized apply failed: %v", err)
+		}
+		applyResp.Body.Close()
+		if applyResp.StatusCode != http.StatusOK {
+			t.Fatalf("Expected 200 for authorized apply, got %d", applyResp.StatusCode)
+		}
+
+		// Authorized stop cancels active context cleanly
+		stopReq, err := http.NewRequest(http.MethodDelete, "http://localhost:18084/api/internal/supervisor/stop/edge-1", nil)
+		if err != nil {
+			t.Fatalf("Failed to create authorized stop request: %v", err)
+		}
+		stopReq.Header.Set("Authorization", "Bearer secret-infra-token")
+		stopResp, err := http.DefaultClient.Do(stopReq)
+		if err != nil {
+			t.Fatalf("Authorized stop failed: %v", err)
+		}
+		stopResp.Body.Close()
+		if stopResp.StatusCode != http.StatusOK {
+			t.Fatalf("Expected 200 for authorized stop, got %d", stopResp.StatusCode)
+		}
+
+		mu.Lock()
+		gotSpawnerCalls = spawnerCalls
+		gotCancelCalls = cancelCalls
+		mu.Unlock()
+		if gotSpawnerCalls != 2 {
+			t.Errorf("Expected 2 spawner calls after authorized apply, got %d", gotSpawnerCalls)
+		}
+		if gotCancelCalls != 2 {
+			t.Errorf("Expected 2 cancel calls after authorized apply + stop, got %d", gotCancelCalls)
+		}
+	})
+
+	t.Run("FailsClosedWhenInfraTokenEmpty", func(t *testing.T) {
+		os.Setenv("SUPERVISOR_INTERNAL_PORT", "18085")
+		defer os.Unsetenv("SUPERVISOR_INTERNAL_PORT")
+
+		ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+		defer cancel()
+
+		mockCloud := &mockCloudClient{
+			resp: &supervisor.NodeConfigsResponseDTO{
+				Configs: []supervisor.EdgeConfigDTO{
+					{NodeID: "vps-1", EdgeID: "edge-1", Config: string(cfgRaw)},
+				},
+				Tokens: map[string]string{"edge-1": "token-1"},
+			},
+		}
+
+		var mu sync.Mutex
+		spawnerCalls := 0
+		cancelCalls := 0
+		spawner := func(ctx context.Context, cfg []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
+			mu.Lock()
+			spawnerCalls++
+			mu.Unlock()
+			return func() {
+				mu.Lock()
+				cancelCalls++
+				mu.Unlock()
+			}, nil
+		}
+
+		sup := supervisor.New(mockCloud, "vps-1", "", spawner)
+		if err := sup.Start(ctx); err != nil {
+			t.Fatalf("Start failed: %v", err)
+		}
+		defer sup.Stop()
+
+		time.Sleep(100 * time.Millisecond)
+
+		for _, authHeader := range []string{"", "Bearer ", "Bearer any-token"} {
+			applyReq, err := http.NewRequest(http.MethodPost, "http://localhost:18085/api/internal/supervisor/apply/edge-1", strings.NewReader(string(cfgRaw)))
+			if err != nil {
+				t.Fatalf("Failed to create apply request: %v", err)
+			}
+			if authHeader != "" {
+				applyReq.Header.Set("Authorization", authHeader)
+			}
+			applyReq.Header.Set("X-Session-Token", "token-1")
+			applyResp, err := http.DefaultClient.Do(applyReq)
+			if err != nil {
+				t.Fatalf("Apply request failed: %v", err)
+			}
+			applyResp.Body.Close()
+			if applyResp.StatusCode != http.StatusInternalServerError {
+				t.Errorf("Expected 500 for empty infraToken on /apply (auth=%q), got %d", authHeader, applyResp.StatusCode)
+			}
+
+			stopReq, err := http.NewRequest(http.MethodDelete, "http://localhost:18085/api/internal/supervisor/stop/edge-1", nil)
+			if err != nil {
+				t.Fatalf("Failed to create stop request: %v", err)
+			}
+			if authHeader != "" {
+				stopReq.Header.Set("Authorization", authHeader)
+			}
+			stopResp, err := http.DefaultClient.Do(stopReq)
+			if err != nil {
+				t.Fatalf("Stop request failed: %v", err)
+			}
+			stopResp.Body.Close()
+			if stopResp.StatusCode != http.StatusInternalServerError {
+				t.Errorf("Expected 500 for empty infraToken on /stop (auth=%q), got %d", authHeader, stopResp.StatusCode)
+			}
+		}
+
+		mu.Lock()
+		gotSpawnerCalls := spawnerCalls
+		gotCancelCalls := cancelCalls
+		mu.Unlock()
+		if gotSpawnerCalls != 1 {
+			t.Errorf("Expected only startup spawner call (1), got %d", gotSpawnerCalls)
+		}
+		if gotCancelCalls != 0 {
+			t.Errorf("Expected 0 cancel calls when infraToken is empty, got %d", gotCancelCalls)
+		}
+	})
 }
