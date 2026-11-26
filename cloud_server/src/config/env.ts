@@ -71,6 +71,9 @@ export const ENV = {
     /** JWT expiration (e.g. "7d", "24h") */
     JWT_EXPIRES_IN: process.env['JWT_EXPIRES_IN'] ?? '7d',
 
+    /** Short-lived edge session JWT expiration (e.g. "15m") */
+    EDGE_SESSION_TOKEN_TTL: optional_non_empty_string('EDGE_SESSION_TOKEN_TTL', '15m'),
+
     /** CORS allowed origins (comma-separated) */
     CORS_ORIGINS: (process.env['CORS_ORIGINS'] ?? 'http://localhost:3000').split(',').map(o => o.trim()),
 

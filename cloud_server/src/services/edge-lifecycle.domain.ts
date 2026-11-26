@@ -157,9 +157,21 @@ export function unblockEdgeAggregate(
 
 export interface EdgeSessionTokenPayload {
     edgeId: string;
+    tokenType: 'edge_session';
+    credentialVersion?: number;
 }
 
-export function generateEdgeSessionToken(edgeId: string, expiresIn = '5m'): string {
-    const payload: EdgeSessionTokenPayload = { edgeId };
-    return jwt.sign(payload, ENV.JWT_SECRET, { expiresIn: expiresIn as any });
+export function generateEdgeSessionToken(
+    edgeId: string,
+    expiresIn: string = ENV.EDGE_SESSION_TOKEN_TTL ?? '15m',
+    credentialVersion?: number,
+): string {
+    const payload: EdgeSessionTokenPayload = {
+        edgeId,
+        tokenType: 'edge_session',
+        ...(credentialVersion !== undefined ? { credentialVersion } : {}),
+    };
+    return jwt.sign(payload, ENV.JWT_SECRET, {
+        expiresIn: expiresIn as jwt.SignOptions['expiresIn'],
+    });
 }
