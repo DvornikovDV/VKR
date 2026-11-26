@@ -1,5 +1,5 @@
 import { act } from '@testing-library/react'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { createMemoryRouter, RouterProvider } from 'react-router-dom'
@@ -30,15 +30,6 @@ interface MockEdge {
   createdBy: { _id: string; email: string } | null
   persistentCredentialVersion: number | null
   lastLifecycleEventAt: string | null
-}
-
-const originalClipboardDescriptor = Object.getOwnPropertyDescriptor(navigator, 'clipboard')
-
-function stubClipboard(writeText: Clipboard['writeText']) {
-  Object.defineProperty(navigator, 'clipboard', {
-    configurable: true,
-    value: { writeText },
-  })
 }
 
 function renderAdminRoute(path: string) {
@@ -111,15 +102,6 @@ beforeEach(() => {
     useAuthStore.setState({ session: null, isAuthenticated: false })
     useAuthStore.getState().setSession(adminSession)
   })
-})
-
-afterEach(() => {
-  if (originalClipboardDescriptor) {
-    Object.defineProperty(navigator, 'clipboard', originalClipboardDescriptor)
-    return
-  }
-
-  Reflect.deleteProperty(navigator, 'clipboard')
 })
 
 describe('Admin Hub routes and pages (canonical edge contract)', () => {

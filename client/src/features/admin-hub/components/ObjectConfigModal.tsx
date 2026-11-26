@@ -9,19 +9,6 @@ interface ObjectConfigModalProps {
   onClose: () => void
 }
 
-const getSystemPrefix = (id: string) => `runtime:
-  edgeId: "${id}" # Подставляется программно
-  stateDir: "./state"
-
-cloud:
-  url: "http://127.0.0.1:4000"
-  namespace: "/edge"
-  connectTimeoutMs: 10000
-  reconnect:
-    baseDelayMs: 1000
-    maxDelayMs: 30000
-    maxAttempts: 0\n\n`;
-
 const getDefaultTemplate = () => `batch:
   intervalMs: 1000
   maxReadings: 100
@@ -67,12 +54,7 @@ export function ObjectConfigModal({
         .then((config) => {
           if (!mounted) return
           if (config && config.payload) {
-            let displayYaml = config.payload
-            const prefix = getSystemPrefix(edgeId)
-            if (displayYaml.startsWith(prefix)) {
-              displayYaml = displayYaml.substring(prefix.length)
-            }
-            setYamlContent(displayYaml)
+            setYamlContent(config.payload)
           } else {
             setYamlContent(getDefaultTemplate())
           }
@@ -100,11 +82,7 @@ export function ObjectConfigModal({
   const isLoading = uploadState.status === 'submitting' || uploadState.status === 'polling' || isFetchingConfig
 
   const handleApply = () => {
-    let finalYaml = yamlContent;
-    if (!finalYaml.includes('runtime:')) {
-      finalYaml = getSystemPrefix(edgeId) + finalYaml;
-    }
-    onSubmit(finalYaml);
+    onSubmit(yamlContent)
   }
 
   const handleFileChange = (e: React.ChangeEvent<HTMLInputElement>) => {

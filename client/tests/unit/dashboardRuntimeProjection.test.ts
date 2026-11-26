@@ -4,7 +4,6 @@ import {
   createDashboardBindingKey,
   mergeTelemetryReadingsByBindingKey,
   projectDashboardWidgetValue,
-  selectDashboardCommandRuntimeProjection,
   selectDashboardRuntimeProjection,
 } from '@/features/dashboard/model/selectors'
 import { normalizeDashboardBindingProfile } from '@/shared/api/bindings'

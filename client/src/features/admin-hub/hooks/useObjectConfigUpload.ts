@@ -17,7 +17,7 @@ export function useObjectConfigUpload(edgeId: string) {
   const [state, setState] = useState<UploadState>({ status: 'idle' })
   const abortControllerRef = useRef<AbortController | null>(null)
 
-  const pollRef = useRef<(operationId: string, signal: AbortSignal) => Promise<void>>()
+  const pollRef = useRef<((operationId: string, signal: AbortSignal) => Promise<void>) | null>(null)
 
   const handleOperationResponse = useCallback(
     (response: EdgeConfigurationOperationResponse, signal: AbortSignal) => {
