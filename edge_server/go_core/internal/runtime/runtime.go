@@ -19,20 +19,21 @@ type runtimeStateSaver interface {
 }
 
 type Runner struct {
-	state       *RuntimeState
-	mu          sync.RWMutex
-	persistMu   sync.Mutex
-	bootstrap   *BootstrapSession
-	transport   cloud.Transport
-	reconnect   *ReconnectPolicy
-	telemetry   *TelemetryPipeline
-	alarm       *AlarmDetector
-	bridge        *CommandBridge
-	configHandler ConfigurationHandler
-	catalog       *cloud.EdgeCapabilitiesCatalog
+	state                 *RuntimeState
+	mu                    sync.RWMutex
+	persistMu             sync.Mutex
+	bootstrap             *BootstrapSession
+	transport             cloud.Transport
+	reconnect             *ReconnectPolicy
+	telemetry             *TelemetryPipeline
+	alarm                 *AlarmDetector
+	bridge                *CommandBridge
+	configHandler         ConfigurationHandler
+	catalog               *cloud.EdgeCapabilitiesCatalog
 	stateStore            runtimeStateSaver
 	asyncErrors           chan error
 	appliedConfigRevision string
+	tokenRefresher        SessionTokenRefresher
 
 	// Polling lifecycle state; guarded by pollingMu (see runtime_polling.go).
 	pollingMu     sync.Mutex
@@ -42,8 +43,12 @@ type Runner struct {
 }
 
 type ConfigurationHandler interface {
-	HandleConfigValidate(ctx context.Context, req cloud.EdgeConfigValidateRequest, client interface{ EmitConfigValidateResult(cloud.EdgeConfigValidateResult) error })
-	HandleConfigStage(ctx context.Context, req cloud.EdgeConfigStageRequest, client interface{ EmitConfigStageResult(cloud.EdgeConfigStageResult) error })
+	HandleConfigValidate(ctx context.Context, req cloud.EdgeConfigValidateRequest, client interface {
+		EmitConfigValidateResult(cloud.EdgeConfigValidateResult) error
+	})
+	HandleConfigStage(ctx context.Context, req cloud.EdgeConfigStageRequest, client interface {
+		EmitConfigStageResult(cloud.EdgeConfigStageResult) error
+	})
 }
 
 func New() *Runner {
@@ -61,6 +66,16 @@ func NewWithTransport(transport cloud.Transport) *Runner {
 
 var ErrCloudTransportUnavailable = errors.New("cloud transport is not configured")
 var ErrReconnectPolicyUnavailable = errors.New("runtime reconnect policy is not configured")
+
+// SessionTokenRefresher obtains a fresh short-lived session token for a managed Runner.
+type SessionTokenRefresher func(ctx context.Context) (string, error)
+
+var (
+	// ErrEdgeBlocked indicates token refresh was rejected because the edge server is blocked.
+	ErrEdgeBlocked = errors.New("edge server is blocked")
+	// ErrEdgeNotFound indicates token refresh failed because the edge server no longer exists.
+	ErrEdgeNotFound = errors.New("edge server not found")
+)
 
 func NewMissingAuthPathError(lastReason *string) error {
 	if lastReason != nil && strings.TrimSpace(*lastReason) != "" {
@@ -106,7 +121,6 @@ func (r *Runner) ActivateTrustedSessionToken(edgeID string, sessionToken string)
 
 	return nil
 }
-
 
 func (r *Runner) LoadPersistentCredential(edgeID string, version int, persistentSecret string) error {
 	if err := r.state.LoadPersistentCredential(edgeID, version, persistentSecret); err != nil {
@@ -271,6 +285,26 @@ func (r *Runner) BindReconnectPolicy(policy *ReconnectPolicy) error {
 
 	r.reconnect = policy
 	return nil
+}
+
+// BindSessionTokenRefresher binds a per-edge token refresher used on reconnect attempts.
+func (r *Runner) BindSessionTokenRefresher(refresher SessionTokenRefresher) error {
+	if refresher == nil {
+		return errors.New("session token refresher is required")
+	}
+
+	r.mu.Lock()
+	defer r.mu.Unlock()
+
+	r.tokenRefresher = refresher
+	return nil
+}
+
+func (r *Runner) currentSessionTokenRefresher() SessionTokenRefresher {
+	r.mu.RLock()
+	defer r.mu.RUnlock()
+
+	return r.tokenRefresher
 }
 
 func (r *Runner) currentReconnectPolicy() (*ReconnectPolicy, error) {
@@ -567,6 +601,14 @@ func (r *Runner) Run(ctx context.Context) error {
 		default:
 		}
 
+		proceed, done, refreshErr := r.refreshSessionTokenForAttempt(ctx, bootstrap, client, &reconnectAttempt)
+		if done || refreshErr != nil {
+			return refreshErr
+		}
+		if !proceed {
+			continue
+		}
+
 		auth, err := bootstrap.BuildHandshakeAuth()
 		if err != nil {
 			if errors.Is(err, ErrAuthPathUnavailable) {
@@ -673,7 +715,7 @@ func (r *Runner) Run(ctx context.Context) error {
 				return nil
 			}
 
-			connectFailure := classifyStartupConnectFailure(err)
+			connectFailure := classifyStartupConnectFailure(err, sessionFlow)
 			log.Printf("[runtimeapp] Classified connect failure: terminal=%v, code=%q", connectFailure.terminal, connectFailure.code)
 			if connectFailure.terminal {
 				sessionFlow.HandleConnectError(connectFailure.code)
@@ -686,18 +728,9 @@ func (r *Runner) Run(ctx context.Context) error {
 				return fmt.Errorf("record retryable runtime connect failure: %w", err)
 			}
 
-			reconnectAttempt++
-			if err := r.waitForReconnectAttempt(ctx, reconnectAttempt); err != nil {
-				if ctx.Err() != nil || errors.Is(err, context.Canceled) {
-					return nil
-				}
-				if errors.Is(err, ErrReconnectAttemptsExhausted) {
-					if markErr := r.MarkReconnectExhausted("max_attempts_exhausted"); markErr != nil {
-						return fmt.Errorf("record reconnect exhaustion: %w", markErr)
-					}
-					return r.waitForShutdown(ctx, client)
-				}
-				return err
+			retry, waitErr := r.waitForNextReconnect(ctx, client, &reconnectAttempt)
+			if !retry {
+				return waitErr
 			}
 			goto nextAttempt
 		}
@@ -735,18 +768,9 @@ func (r *Runner) Run(ctx context.Context) error {
 				}
 				client = nil
 				expectedEdge = ""
-				reconnectAttempt++
-				if err := r.waitForReconnectAttempt(ctx, reconnectAttempt); err != nil {
-					if ctx.Err() != nil || errors.Is(err, context.Canceled) {
-						return nil
-					}
-					if errors.Is(err, ErrReconnectAttemptsExhausted) {
-						if markErr := r.MarkReconnectExhausted("max_attempts_exhausted"); markErr != nil {
-							return fmt.Errorf("record reconnect exhaustion: %w", markErr)
-						}
-						return r.waitForShutdown(ctx, client)
-					}
-					return err
+				retry, waitErr := r.waitForNextReconnect(ctx, client, &reconnectAttempt)
+				if !retry {
+					return waitErr
 				}
 				goto nextAttempt
 			}
@@ -763,20 +787,91 @@ type startupConnectFailure struct {
 	terminal bool
 }
 
-func classifyStartupConnectFailure(err error) startupConnectFailure {
+func classifyStartupConnectFailure(err error, sessionFlow trustSessionFlow) startupConnectFailure {
 	var connectErr cloud.ConnectError
 	if errors.As(err, &connectErr) {
 		return startupConnectFailure{
 			reason:   string(connectErr.Code),
 			code:     connectErr.Code,
 			hasCode:  true,
-			terminal: isTerminalConnectError(connectErr.Code),
+			terminal: sessionFlow.isTerminalConnectError(connectErr.Code),
 		}
 	}
 
 	return startupConnectFailure{
 		reason: "cloud_unavailable",
 	}
+}
+
+func (r *Runner) waitForNextReconnect(ctx context.Context, client *cloud.SocketIOClient, reconnectAttempt *int) (bool, error) {
+	*reconnectAttempt++
+	if err := r.waitForReconnectAttempt(ctx, *reconnectAttempt); err != nil {
+		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			return false, nil
+		}
+		if errors.Is(err, ErrReconnectAttemptsExhausted) {
+			if markErr := r.MarkReconnectExhausted("max_attempts_exhausted"); markErr != nil {
+				return false, fmt.Errorf("record reconnect exhaustion: %w", markErr)
+			}
+			return false, r.waitForShutdown(ctx, client)
+		}
+		return false, err
+	}
+	return true, nil
+}
+
+func (r *Runner) refreshSessionTokenForAttempt(
+	ctx context.Context,
+	bootstrap *BootstrapSession,
+	client *cloud.SocketIOClient,
+	reconnectAttempt *int,
+) (proceed bool, done bool, err error) {
+	if *reconnectAttempt <= 0 {
+		return true, false, nil
+	}
+	refresher := r.currentSessionTokenRefresher()
+	if refresher == nil {
+		return true, false, nil
+	}
+
+	edgeID := strings.TrimSpace(r.StateSnapshot().EdgeID)
+	newToken, refreshErr := refresher(ctx)
+	if refreshErr == nil {
+		if loadErr := bootstrap.LoadSessionToken(edgeID, newToken); loadErr == nil {
+			return true, false, nil
+		} else {
+			refreshErr = fmt.Errorf("load refreshed session token: %w", loadErr)
+		}
+	}
+
+	if ctx.Err() != nil {
+		if client != nil {
+			_ = client.Disconnect()
+		}
+		return false, true, nil
+	}
+	if errors.Is(refreshErr, ErrEdgeBlocked) {
+		if markErr := r.MarkUntrusted(string(cloud.ConnectErrorBlocked), true); markErr != nil {
+			r.reportAsyncError(fmt.Errorf("persist runtime state after blocked token refresh: %w", markErr))
+		}
+		return false, true, r.waitForShutdown(ctx, client)
+	}
+	if errors.Is(refreshErr, ErrEdgeNotFound) {
+		if markErr := r.MarkUntrusted(string(cloud.ConnectErrorEdgeNotFound), true); markErr != nil {
+			r.reportAsyncError(fmt.Errorf("persist runtime state after missing edge token refresh: %w", markErr))
+		}
+		return false, true, r.waitForShutdown(ctx, client)
+	}
+
+	log.Printf("[runtimeapp] Failed to refresh session token for edgeId %q: %v", edgeID, refreshErr)
+	if markErr := r.MarkRetryableConnectFailure("session_token_refresh_failed"); markErr != nil {
+		return false, true, fmt.Errorf("record retryable session token refresh failure: %w", markErr)
+	}
+	retry, waitErr := r.waitForNextReconnect(ctx, client, reconnectAttempt)
+	if !retry {
+		return false, true, waitErr
+	}
+	return false, false, nil
 }
 
 func (r *Runner) waitForShutdown(ctx context.Context, client *cloud.SocketIOClient) error {

@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"errors"
 	"flag"
 	"fmt"
 	"os"
@@ -14,6 +15,7 @@ import (
 	"edge_server/go_core/internal/cloud"
 	"edge_server/go_core/internal/config"
 	"edge_server/go_core/internal/edgeconfig"
+	"edge_server/go_core/internal/runtime"
 	"edge_server/go_core/internal/runtimeapp"
 	"edge_server/go_core/internal/state"
 	"edge_server/go_core/internal/supervisor"
@@ -40,6 +42,8 @@ type supervisorProcessLauncher func(
 	pollingEnabled bool,
 ) (*runtimeapp.Process, error)
 
+type supervisorTokenRefresherFactory func(edgeID string) runtime.SessionTokenRefresher
+
 func main() {
 	interactive := cliinput.IsInteractive(os.Stdin)
 	configPathFlag := flag.String("config", "", "Path to operator-provided runtime config YAML")
@@ -62,7 +66,7 @@ func main() {
 		defer stop()
 
 		cloudClient := supervisor.NewHTTPCloudClient(cloudURL)
-		spawner := newSupervisorSpawner(cloudURL)
+		spawner := newSupervisorSpawnerWithRefresher(cloudURL, cloudClient, vpsNodeID, infraToken)
 
 		sup := supervisor.New(cloudClient, vpsNodeID, infraToken, spawner)
 		if err := sup.Start(ctx); err != nil {
@@ -166,10 +170,60 @@ func newSupervisorSpawner(cloudURL string) supervisor.ProcessSpawner {
 	)
 }
 
+func newSupervisorSpawnerWithRefresher(
+	cloudURL string,
+	cloudClient supervisor.CloudClient,
+	vpsNodeID string,
+	infraToken string,
+) supervisor.ProcessSpawner {
+	return newSupervisorSpawnerWithAllDeps(
+		cloudURL,
+		func(cfg cloud.WebSocketTransportConfig) (cloud.Transport, error) {
+			return cloud.NewWebSocketTransport(cfg)
+		},
+		runtimeapp.NewManaged,
+		newSupervisorTokenRefresherFactory(cloudClient, vpsNodeID, infraToken),
+	)
+}
+
+func newSupervisorTokenRefresherFactory(
+	cloudClient supervisor.CloudClient,
+	vpsNodeID string,
+	infraToken string,
+) supervisorTokenRefresherFactory {
+	if cloudClient == nil {
+		return nil
+	}
+	return func(edgeID string) runtime.SessionTokenRefresher {
+		return func(ctx context.Context) (string, error) {
+			token, err := cloudClient.RefreshSessionToken(ctx, vpsNodeID, infraToken, edgeID)
+			if err != nil {
+				if errors.Is(err, supervisor.ErrEdgeBlocked) {
+					return "", fmt.Errorf("%w: %v", runtime.ErrEdgeBlocked, err)
+				}
+				if errors.Is(err, supervisor.ErrEdgeNotFound) {
+					return "", fmt.Errorf("%w: %v", runtime.ErrEdgeNotFound, err)
+				}
+				return "", err
+			}
+			return token, nil
+		}
+	}
+}
+
 func newSupervisorSpawnerWithDeps(
 	cloudURL string,
 	newTransport supervisorTransportFactory,
 	launchProcess supervisorProcessLauncher,
+) supervisor.ProcessSpawner {
+	return newSupervisorSpawnerWithAllDeps(cloudURL, newTransport, launchProcess, nil)
+}
+
+func newSupervisorSpawnerWithAllDeps(
+	cloudURL string,
+	newTransport supervisorTransportFactory,
+	launchProcess supervisorProcessLauncher,
+	makeRefresher supervisorTokenRefresherFactory,
 ) supervisor.ProcessSpawner {
 	return func(spawnCtx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
 		validated, err := edgeconfig.ValidateBusinessConfig(cfgRaw)
@@ -196,6 +250,14 @@ func newSupervisorSpawnerWithDeps(
 		if err != nil {
 			appCancel()
 			return nil, fmt.Errorf("setup runtime app: %w", err)
+		}
+		if makeRefresher != nil && process != nil && process.Runner != nil {
+			if refresher := makeRefresher(edgeID); refresher != nil {
+				if err := process.Runner.BindSessionTokenRefresher(refresher); err != nil {
+					appCancel()
+					return nil, fmt.Errorf("bind session token refresher: %w", err)
+				}
+			}
 		}
 
 		go func() {

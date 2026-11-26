@@ -153,6 +153,7 @@ func (s *RuntimeState) LoadSessionToken(edgeID string, token string) error {
 
 	s.session.EdgeID = normalizedEdgeID
 	s.session.SessionToken = stringPointer(normalizedToken)
+	s.session.CredentialStatus = state.CredentialStatusLoaded
 	s.touchLocked()
 
 	return nil
@@ -242,10 +243,10 @@ func (s *RuntimeState) ActivateTrustedSessionToken(edgeID string, sessionToken s
 	s.session.AuthOutcome = state.AuthOutcomeAccepted
 	s.session.RetryEligible = true
 	s.session.LastTrustedSessionAt = runtimeTimePointer(time.Now().UTC())
-	
+
 	s.session.CredentialMode = CredentialModeNone
 	s.session.SessionToken = stringPointer(normalizedToken)
-	
+
 	s.session.Trusted = true
 	s.session.Connected = true
 	s.session.LastReason = nil
@@ -282,12 +283,17 @@ func (s *RuntimeState) MarkOnboardingCandidate(edgeID string) error {
 	return nil
 }
 
+func (s *RuntimeState) hasRetryableAuthPathLocked() bool {
+	return s.session.CredentialStatus == state.CredentialStatusLoaded &&
+		(s.session.PersistentCredentialSecret != nil || s.session.SessionToken != nil)
+}
+
 func (s *RuntimeState) MarkDisconnected(reason string) {
 	s.mu.Lock()
 	defer s.mu.Unlock()
 
 	s.epochs.Invalidate()
-	retryEligible := s.session.CredentialStatus == state.CredentialStatusLoaded && s.session.PersistentCredentialSecret != nil
+	retryEligible := s.hasRetryableAuthPathLocked()
 	sessionState := state.SessionStateOperatorActionRequired
 	if retryEligible {
 		sessionState = state.SessionStateRetryWait
@@ -314,7 +320,7 @@ func (s *RuntimeState) MarkRetryableConnectFailure(reason string) {
 
 	s.epochs.Invalidate()
 	now := time.Now().UTC()
-	retryEligible := s.session.CredentialStatus == state.CredentialStatusLoaded && s.session.PersistentCredentialSecret != nil
+	retryEligible := s.hasRetryableAuthPathLocked()
 	sessionState := state.SessionStateOperatorActionRequired
 	if retryEligible {
 		sessionState = state.SessionStateRetryWait
@@ -373,6 +379,7 @@ func (s *RuntimeState) MarkUntrusted(reason string, clearCredential bool) {
 	if clearCredential {
 		s.session.CredentialMode = CredentialModeNone
 		s.session.PersistentCredentialSecret = nil
+		s.session.SessionToken = nil
 		s.touchLocked()
 		return
 	}

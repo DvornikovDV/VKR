@@ -4,12 +4,15 @@ import (
 	"context"
 	"errors"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 
 	"edge_server/go_core/internal/cloud"
 	"edge_server/go_core/internal/config"
+	"edge_server/go_core/internal/runtime"
 	"edge_server/go_core/internal/runtimeapp"
+	"edge_server/go_core/internal/supervisor"
 )
 
 func TestBuildWebSocketTransportConfigUsesCloudConnectTimeout(t *testing.T) {
@@ -198,5 +201,184 @@ sources:
 	missingURLSpawner := newSupervisorSpawner("")
 	if _, err := missingURLSpawner(context.Background(), validBusinessYAML, "edge-42", "tok", true); err == nil {
 		t.Fatal("expected supervisor spawner to fail when CLOUD_URL is empty")
+	}
+}
+
+type spawnerFakeTransport struct {
+	mu           sync.Mutex
+	connectAuths chan cloud.HandshakeAuth
+	failFirst    bool
+	connected    bool
+	onConnectErr func(error)
+}
+
+func (f *spawnerFakeTransport) Connect(ctx context.Context, auth cloud.HandshakeAuth) error {
+	f.mu.Lock()
+	fail := f.failFirst
+	if fail {
+		f.failFirst = false
+	}
+	onErr := f.onConnectErr
+	f.mu.Unlock()
+
+	select {
+	case f.connectAuths <- auth:
+	default:
+	}
+
+	if fail {
+		err := cloud.ConnectError{Code: cloud.ConnectErrorInvalidCredential}
+		if onErr != nil {
+			onErr(err)
+		}
+		return err
+	}
+
+	f.mu.Lock()
+	f.connected = true
+	f.mu.Unlock()
+	return nil
+}
+
+func (f *spawnerFakeTransport) Disconnect() error                    { return nil }
+func (f *spawnerFakeTransport) Emit(event string, payload any) error { return nil }
+func (f *spawnerFakeTransport) OnEdgeDisconnect(handler func(any))   {}
+func (f *spawnerFakeTransport) OnExecuteCommand(handler func(any))   {}
+func (f *spawnerFakeTransport) OnConfigValidate(handler func(any))   {}
+func (f *spawnerFakeTransport) OnConfigStage(handler func(any))      {}
+func (f *spawnerFakeTransport) OnConnect(handler func() error)       {}
+func (f *spawnerFakeTransport) OnConnectError(handler func(error)) {
+	f.mu.Lock()
+	f.onConnectErr = handler
+	f.mu.Unlock()
+}
+func (f *spawnerFakeTransport) OnDisconnect(handler func(string)) {}
+
+func TestNewSupervisorSpawnerWithRefresher_BindsSessionTokenRefresher(t *testing.T) {
+	workDir := t.TempDir()
+	t.Chdir(workDir)
+
+	businessYAML := []byte(`batch:
+  intervalMs: 250
+  maxReadings: 25
+sources:
+  - sourceId: "src-1"
+    adapterKind: "mock"
+    enabled: true
+    pollIntervalMs: 100
+    devices:
+      - deviceId: "dev-1"
+        metrics:
+          - metric: "temp"
+            valueType: "number"
+`)
+
+	type refreshCall struct {
+		vpsNodeID  string
+		infraToken string
+		edgeID     string
+	}
+	refreshCalls := make(chan refreshCall, 4)
+	mockCloud := &supervisor.MockCloudClient{
+		RefreshSessionTokenFunc: func(ctx context.Context, vpsNodeID string, infraToken string, edgeID string) (string, error) {
+			refreshCalls <- refreshCall{vpsNodeID: vpsNodeID, infraToken: infraToken, edgeID: edgeID}
+			return "refreshed-session-tok-42", nil
+		},
+	}
+
+	// Verify production spawner constructor with CloudClient succeeds without error.
+	prodSpawner := newSupervisorSpawnerWithRefresher("https://env-cloud.example.test", mockCloud, "vps-node-1", "secret-infra-token")
+	prodCancel, err := prodSpawner(context.Background(), businessYAML, "edge-42", "initial-tok-42", false)
+	if err != nil {
+		t.Fatalf("expected newSupervisorSpawnerWithRefresher to succeed, got %v", err)
+	}
+	prodCancel()
+
+	// Verify Runner receives SessionTokenRefresher bound to CloudClient.RefreshSessionToken and never sends INFRA_TOKEN in handshakes.
+	fakeTr := &spawnerFakeTransport{
+		connectAuths: make(chan cloud.HandshakeAuth, 8),
+		failFirst:    true,
+	}
+	spawner := newSupervisorSpawnerWithAllDeps(
+		"https://env-cloud.example.test",
+		func(cfg cloud.WebSocketTransportConfig) (cloud.Transport, error) {
+			return fakeTr, nil
+		},
+		runtimeapp.NewManaged,
+		newSupervisorTokenRefresherFactory(mockCloud, "vps-node-1", "secret-infra-token"),
+	)
+
+	cancel, err := spawner(context.Background(), businessYAML, "edge-42", "initial-tok-42", false)
+	if err != nil {
+		t.Fatalf("expected spawner with refresher to succeed, got %v", err)
+	}
+	defer cancel()
+
+	var firstAuth cloud.HandshakeAuth
+	select {
+	case firstAuth = <-fakeTr.connectAuths:
+	case <-time.After(2 * time.Second):
+		t.Fatal("timeout waiting for initial handshake")
+	}
+	if firstAuth.SessionToken != "initial-tok-42" || firstAuth.CredentialSecret != "" {
+		t.Fatalf("unexpected initial handshake auth: %+v", firstAuth)
+	}
+
+	var call refreshCall
+	select {
+	case call = <-refreshCalls:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timeout waiting for bound SessionTokenRefresher to invoke RefreshSessionToken")
+	}
+	if call.vpsNodeID != "vps-node-1" || call.infraToken != "secret-infra-token" || call.edgeID != "edge-42" {
+		t.Fatalf("unexpected RefreshSessionToken call arguments: %+v", call)
+	}
+
+	var secondAuth cloud.HandshakeAuth
+	select {
+	case secondAuth = <-fakeTr.connectAuths:
+	case <-time.After(3 * time.Second):
+		t.Fatal("timeout waiting for retry handshake after token refresh")
+	}
+	if secondAuth.SessionToken != "refreshed-session-tok-42" {
+		t.Fatalf("expected retry handshake to use refreshed token, got %q", secondAuth.SessionToken)
+	}
+	if secondAuth.CredentialSecret == "secret-infra-token" || secondAuth.SessionToken == "secret-infra-token" {
+		t.Fatal("INFRA_TOKEN must never be sent in /edge Socket.IO handshake")
+	}
+}
+
+func TestNewSupervisorTokenRefresherFactory_MapsTerminalErrors(t *testing.T) {
+	cases := []struct {
+		name    string
+		mockErr error
+		wantErr error
+	}{
+		{
+			name:    "blocked",
+			mockErr: supervisor.ErrEdgeBlocked,
+			wantErr: runtime.ErrEdgeBlocked,
+		},
+		{
+			name:    "edge_not_found",
+			mockErr: supervisor.ErrEdgeNotFound,
+			wantErr: runtime.ErrEdgeNotFound,
+		},
+	}
+
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			mockCloud := &supervisor.MockCloudClient{
+				RefreshSessionTokenFunc: func(ctx context.Context, vpsNodeID, infraToken, edgeID string) (string, error) {
+					return "", tc.mockErr
+				},
+			}
+			factory := newSupervisorTokenRefresherFactory(mockCloud, "vps-node-1", "secret-infra-token")
+			refresher := factory("edge-42")
+			_, err := refresher(context.Background())
+			if !errors.Is(err, tc.wantErr) {
+				t.Fatalf("expected errors.Is(err, %v), got %v", tc.wantErr, err)
+			}
+		})
 	}
 }

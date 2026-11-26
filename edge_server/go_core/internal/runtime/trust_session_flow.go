@@ -61,7 +61,7 @@ func (f trustSessionFlow) HandleConnectError(code cloud.ConnectErrorCode) {
 	}
 
 	reason := string(code)
-	if isTerminalConnectError(code) {
+	if f.isTerminalConnectError(code) {
 		if err := f.runner.MarkUntrusted(reason, true); err != nil {
 			f.runner.reportAsyncError(fmt.Errorf("persist runtime state after terminal connect error: %w", err))
 		}
@@ -71,6 +71,13 @@ func (f trustSessionFlow) HandleConnectError(code cloud.ConnectErrorCode) {
 	if err := f.runner.MarkRetryableConnectFailure(reason); err != nil {
 		f.runner.reportAsyncError(fmt.Errorf("persist runtime state after retryable connect error: %w", err))
 	}
+}
+
+func (f trustSessionFlow) isTerminalConnectError(code cloud.ConnectErrorCode) bool {
+	if code == cloud.ConnectErrorInvalidCredential && f.runner != nil && f.runner.currentSessionTokenRefresher() != nil {
+		return false
+	}
+	return isTerminalConnectError(code)
 }
 
 func isTerminalConnectError(code cloud.ConnectErrorCode) bool {
