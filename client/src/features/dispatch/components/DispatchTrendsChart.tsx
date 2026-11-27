@@ -262,7 +262,11 @@ export function DispatchTrendsChart({
     onYScaleChange?.('manual', nextBounds)
   }
 
-  const { isDragging, handlers: gestureHandlers } = useTrendsCanvasGestures({
+  const {
+    isDragging,
+    rangeSelection,
+    handlers: gestureHandlers,
+  } = useTrendsCanvasGestures({
     containerRef: plotContainerRef,
     series: visibleSeries,
     viewStart: effectiveViewStart,
@@ -458,6 +462,17 @@ export function DispatchTrendsChart({
             data-testid="dispatch-trends-canvas"
             className="block h-full w-full"
           />
+
+          {rangeSelection ? (
+            <div
+              data-testid="dispatch-trends-selection-box"
+              style={{
+                left: `${rangeSelection.leftPx}px`,
+                width: `${rangeSelection.widthPx}px`,
+              }}
+              className="pointer-events-none absolute inset-y-0 z-10 border border-[#38bdf8] bg-[#38bdf8]/20"
+            />
+          ) : null}
 
           {visibleSeries.length === 0 ? (
             <div

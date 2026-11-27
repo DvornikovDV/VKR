@@ -5,6 +5,7 @@ import {
   findNearestHistoryPoint,
 } from '@/features/dispatch/model/trendsScales'
 import {
+  computeRangeSelectionWindow,
   panViewportX,
   panViewportY,
   zoomViewportXAtCursor,
@@ -21,6 +22,13 @@ export interface TrendsCanvasHoverMatch {
   timestampMs: number
 }
 
+export interface TrendsCanvasRangeSelection {
+  leftPx: number
+  widthPx: number
+  startRatio: number
+  endRatio: number
+}
+
 export interface UseTrendsCanvasGesturesOptions {
   containerRef: RefObject<HTMLElement | null>
   series: readonly TelemetryHistoryPoint[]
@@ -33,6 +41,7 @@ export interface UseTrendsCanvasGesturesOptions {
   onViewportXChange?: (next: DispatchTrendsViewportX) => void
   onPanYChange?: (next: DispatchTrendsYBounds) => void
   onHoverChange?: (hover: TrendsCanvasHoverMatch | null) => void
+  onRangeSelectionChange?: (selection: TrendsCanvasRangeSelection | null) => void
   disabled?: boolean
 }
 
@@ -46,6 +55,7 @@ export interface TrendsCanvasPointerHandlers {
 
 export interface UseTrendsCanvasGesturesResult {
   isDragging: boolean
+  rangeSelection: TrendsCanvasRangeSelection | null
   handlers: TrendsCanvasPointerHandlers
 }
 
@@ -53,6 +63,16 @@ interface DragSession {
   pointerId: number
   lastClientX: number
   lastClientY: number
+}
+
+interface RangeSelectSession {
+  pointerId: number
+  startX: number
+  currentX: number
+  boundsLeft: number
+  boundsWidth: number
+  anchorViewStart: number
+  anchorViewEnd: number
 }
 
 interface HoverEmissionState {
@@ -65,11 +85,54 @@ interface HoverEmissionState {
   series: readonly TelemetryHistoryPoint[]
 }
 
+export const MIN_RANGE_SELECT_PX = 6
+
 const WHEEL_ZOOM_SENSITIVITY = 0.0015
 const MIN_WHEEL_FACTOR_PER_FRAME = 0.5
 const MAX_WHEEL_FACTOR_PER_FRAME = 2
 const HOVER_SNAP_RADIUS_PX = 32
 const MIN_HOVER_DISTANCE_MS = 1_000
+
+function clampLocalX(clientX: number, boundsLeft: number, boundsWidth: number): number {
+  return Math.min(boundsWidth, Math.max(0, clientX - boundsLeft))
+}
+
+function buildRangeSelectionPreview(
+  session: RangeSelectSession,
+): TrendsCanvasRangeSelection | null {
+  const widthPx = Math.abs(session.currentX - session.startX)
+  if (widthPx < MIN_RANGE_SELECT_PX || session.boundsWidth <= 0) {
+    return null
+  }
+
+  const leftPx = Math.min(session.startX, session.currentX)
+  return {
+    leftPx,
+    widthPx,
+    startRatio: leftPx / session.boundsWidth,
+    endRatio: (leftPx + widthPx) / session.boundsWidth,
+  }
+}
+
+function setPointerCaptureSafe(target: HTMLElement | null | undefined, pointerId: number) {
+  if (target && typeof target.setPointerCapture === 'function') {
+    try {
+      target.setPointerCapture(pointerId)
+    } catch {
+      // Ignore synthetic test events without native pointer capture.
+    }
+  }
+}
+
+function releasePointerCaptureSafe(target: HTMLElement | null | undefined, pointerId: number) {
+  if (target && typeof target.releasePointerCapture === 'function') {
+    try {
+      target.releasePointerCapture(pointerId)
+    } catch {
+      // Ignore synthetic test events without active pointer capture.
+    }
+  }
+}
 
 function resolveNowMs(nowMs: number | (() => number) | undefined): number {
   if (typeof nowMs === 'function') {
@@ -103,6 +166,7 @@ export function useTrendsCanvasGestures(
   options: UseTrendsCanvasGesturesOptions,
 ): UseTrendsCanvasGesturesResult {
   const [isDragging, setIsDragging] = useState(false)
+  const [rangeSelection, setRangeSelection] = useState<TrendsCanvasRangeSelection | null>(null)
 
   const propsRef = useRef(options)
   propsRef.current = options
@@ -123,11 +187,29 @@ export function useTrendsCanvasGestures(
 
   const rafIdRef = useRef<number | null>(null)
   const dragSessionRef = useRef<DragSession | null>(null)
+  const rangeSelectSessionRef = useRef<RangeSelectSession | null>(null)
+  const rangeSelectionRef = useRef<TrendsCanvasRangeSelection | null>(null)
   const pendingWheelDeltaRef = useRef(0)
   const pendingWheelRatioRef = useRef(0.5)
   const pendingPanDeltaRef = useRef<{ dx: number; dy: number } | null>(null)
   const pendingHoverClientRef = useRef<{ clientX: number; clientY: number } | null>(null)
   const lastHoverStateRef = useRef<HoverEmissionState | null>(null)
+
+  function updateRangeSelection(next: TrendsCanvasRangeSelection | null) {
+    const prev = rangeSelectionRef.current
+    if (
+      prev === next ||
+      (prev !== null &&
+        next !== null &&
+        prev.leftPx === next.leftPx &&
+        prev.widthPx === next.widthPx)
+    ) {
+      return
+    }
+    rangeSelectionRef.current = next
+    setRangeSelection(next)
+    propsRef.current.onRangeSelectionChange?.(next)
+  }
 
   const scheduleFrameRef = useRef<() => void>(() => {})
 
@@ -204,7 +286,14 @@ export function useTrendsCanvasGestures(
       }
 
       const hoverPos = pendingHoverClientRef.current
-      if (hoverPos && bounds && bounds.width > 0 && bounds.height > 0 && !dragSessionRef.current) {
+      if (
+        hoverPos &&
+        bounds &&
+        bounds.width > 0 &&
+        bounds.height > 0 &&
+        !dragSessionRef.current &&
+        !rangeSelectSessionRef.current
+      ) {
         pendingHoverClientRef.current = null
         const localX = Math.min(bounds.width, Math.max(0, hoverPos.clientX - bounds.left))
         const activeX = optimisticXRef.current
@@ -288,12 +377,31 @@ export function useTrendsCanvasGestures(
   }, [options.containerRef])
 
   useEffect(() => {
+    if (!options.disabled) {
+      return
+    }
+    dragSessionRef.current = null
+    rangeSelectSessionRef.current = null
+    pendingWheelDeltaRef.current = 0
+    pendingPanDeltaRef.current = null
+    pendingHoverClientRef.current = null
+    setIsDragging(false)
+    if (rangeSelectionRef.current !== null) {
+      rangeSelectionRef.current = null
+      setRangeSelection(null)
+      propsRef.current.onRangeSelectionChange?.(null)
+    }
+  }, [options.disabled])
+
+  useEffect(() => {
     return () => {
       if (rafIdRef.current !== null) {
         cancelAnimationFrame(rafIdRef.current)
         rafIdRef.current = null
       }
       dragSessionRef.current = null
+      rangeSelectSessionRef.current = null
+      rangeSelectionRef.current = null
       pendingWheelDeltaRef.current = 0
       pendingPanDeltaRef.current = null
       pendingHoverClientRef.current = null
@@ -309,22 +417,77 @@ export function useTrendsCanvasGestures(
 
     dragSessionRef.current = null
     setIsDragging(false)
+    releasePointerCaptureSafe(event.currentTarget, event.pointerId)
+  }
 
-    const target = event.currentTarget
-    if (target && typeof target.releasePointerCapture === 'function') {
-      try {
-        target.releasePointerCapture(event.pointerId)
-      } catch {
-        // Ignore synthetic test events without active pointer capture.
-      }
+  function endRangeSelection(event: ReactPointerEvent<HTMLElement>, shouldCommit: boolean): boolean {
+    const activeRange = rangeSelectSessionRef.current
+    if (!activeRange || activeRange.pointerId !== event.pointerId) {
+      return false
     }
+
+    rangeSelectSessionRef.current = null
+    updateRangeSelection(null)
+    releasePointerCaptureSafe(event.currentTarget, event.pointerId)
+
+    if (
+      shouldCommit &&
+      !propsRef.current.disabled &&
+      activeRange.boundsWidth > 0 &&
+      Math.abs(activeRange.currentX - activeRange.startX) >= MIN_RANGE_SELECT_PX
+    ) {
+      const nextX = computeRangeSelectionWindow({
+        viewStart: activeRange.anchorViewStart,
+        viewEnd: activeRange.anchorViewEnd,
+        startRatio: activeRange.startX / activeRange.boundsWidth,
+        endRatio: activeRange.currentX / activeRange.boundsWidth,
+        nowMs: resolveNowMs(propsRef.current.nowMs),
+      })
+      optimisticXRef.current = nextX
+      propsRef.current.onViewportXChange?.(nextX)
+    }
+
+    return true
   }
 
   return {
     isDragging,
+    rangeSelection,
     handlers: {
       onPointerDown(event) {
         if (propsRef.current.disabled || event.button !== 0) {
+          return
+        }
+        if (dragSessionRef.current || rangeSelectSessionRef.current) {
+          return
+        }
+
+        if (event.shiftKey) {
+          const container = propsRef.current.containerRef.current
+          if (!container) {
+            return
+          }
+          const bounds = measureContainer(container)
+          if (bounds.width <= 0) {
+            return
+          }
+          const startX = clampLocalX(event.clientX, bounds.left, bounds.width)
+          rangeSelectSessionRef.current = {
+            pointerId: event.pointerId,
+            startX,
+            currentX: startX,
+            boundsLeft: bounds.left,
+            boundsWidth: bounds.width,
+            anchorViewStart: optimisticXRef.current.viewStart,
+            anchorViewEnd: optimisticXRef.current.viewEnd,
+          }
+          pendingHoverClientRef.current = null
+          if (lastHoverStateRef.current !== null) {
+            lastHoverStateRef.current = null
+            propsRef.current.onHoverChange?.(null)
+          }
+          updateRangeSelection(null)
+          setPointerCaptureSafe(event.currentTarget, event.pointerId)
           return
         }
 
@@ -335,19 +498,23 @@ export function useTrendsCanvasGestures(
         }
         pendingHoverClientRef.current = null
         setIsDragging(true)
-
-        const target = event.currentTarget
-        if (target && typeof target.setPointerCapture === 'function') {
-          try {
-            target.setPointerCapture(event.pointerId)
-          } catch {
-            // Ignore synthetic test events without native pointer capture.
-          }
-        }
+        setPointerCaptureSafe(event.currentTarget, event.pointerId)
       },
 
       onPointerMove(event) {
         if (propsRef.current.disabled) {
+          return
+        }
+
+        const activeRange = rangeSelectSessionRef.current
+        if (activeRange && activeRange.pointerId === event.pointerId) {
+          activeRange.currentX = clampLocalX(
+            event.clientX,
+            activeRange.boundsLeft,
+            activeRange.boundsWidth,
+          )
+          pendingHoverClientRef.current = null
+          updateRangeSelection(buildRangeSelectionPreview(activeRange))
           return
         }
 
@@ -374,12 +541,27 @@ export function useTrendsCanvasGestures(
         scheduleFrameRef.current()
       },
 
-      onPointerUp: endDrag,
-      onPointerCancel: endDrag,
+      onPointerUp(event) {
+        if (endRangeSelection(event, true)) {
+          return
+        }
+        endDrag(event)
+      },
+
+      onPointerCancel(event) {
+        if (endRangeSelection(event, false)) {
+          return
+        }
+        endDrag(event)
+      },
 
       onPointerLeave() {
         pendingHoverClientRef.current = null
-        if (!dragSessionRef.current && lastHoverStateRef.current !== null) {
+        if (
+          !dragSessionRef.current &&
+          !rangeSelectSessionRef.current &&
+          lastHoverStateRef.current !== null
+        ) {
           lastHoverStateRef.current = null
           propsRef.current.onHoverChange?.(null)
         }

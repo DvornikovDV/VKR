@@ -500,4 +500,264 @@ describe('trendsCanvasRenderer, useTrendsCanvasGestures, and DispatchTrendsChart
 
     expect(canvasSpy.operations.filter((op) => op === 'stroke:#38bdf8')).toHaveLength(0)
   })
+
+  it('supports Shift + Drag range selection preview, < 6 px / pointercancel no-op, and mid-drag anchor snapshot stability (T005)', () => {
+    const container = document.createElement('div')
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 200,
+      right: 400,
+      bottom: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    const containerRef = createRef<HTMLElement>()
+    containerRef.current = container
+
+    const onViewportXChange = vi.fn()
+    const onPanYChange = vi.fn()
+    const onRangeSelectionChange = vi.fn()
+
+    const { result, rerender, unmount } = renderHook(
+      ({
+        viewStart,
+        viewEnd,
+        nowMs,
+      }: {
+        viewStart: number
+        viewEnd: number
+        nowMs: number
+      }) =>
+        useTrendsCanvasGestures({
+          containerRef,
+          series: [],
+          viewStart,
+          viewEnd,
+          yScaleMode: 'manual',
+          yBounds: { yMin: 0, yMax: 100 },
+          nowMs,
+          onViewportXChange,
+          onPanYChange,
+          onRangeSelectionChange,
+        }),
+      {
+        initialProps: {
+          viewStart: baseMs,
+          viewEnd: baseMs + 100_000,
+          nowMs: baseMs + 100_000,
+        },
+      },
+    )
+
+    // < 6 px Shift + Drag must be a no-op (never zoom or trigger normal pan)
+    act(() => {
+      result.current.handlers.onPointerDown({
+        button: 0,
+        shiftKey: true,
+        pointerId: 1,
+        clientX: 100,
+        clientY: 80,
+      } as unknown as React.PointerEvent<HTMLElement>)
+      result.current.handlers.onPointerMove({
+        pointerId: 1,
+        clientX: 105,
+        clientY: 120,
+      } as unknown as React.PointerEvent<HTMLElement>)
+    })
+    expect(result.current.isDragging).toBe(false)
+    expect(onRangeSelectionChange).not.toHaveBeenCalledWith(expect.objectContaining({ widthPx: 5 }))
+
+    act(() => {
+      result.current.handlers.onPointerUp({
+        pointerId: 1,
+        clientX: 105,
+        clientY: 120,
+      } as unknown as React.PointerEvent<HTMLElement>)
+    })
+    expect(onViewportXChange).not.toHaveBeenCalled()
+    expect(onPanYChange).not.toHaveBeenCalled()
+
+    // >= 6 px right-to-left Shift + Drag with mid-drag prop shift must resolve against pointerdown anchor
+    act(() => {
+      result.current.handlers.onPointerDown({
+        button: 0,
+        shiftKey: true,
+        pointerId: 2,
+        clientX: 300,
+        clientY: 80,
+      } as unknown as React.PointerEvent<HTMLElement>)
+    })
+    rerender({
+      viewStart: baseMs + 40_000,
+      viewEnd: baseMs + 140_000,
+      nowMs: baseMs + 140_000,
+    })
+    act(() => {
+      result.current.handlers.onPointerMove({
+        pointerId: 2,
+        clientX: 100,
+        clientY: 140,
+      } as unknown as React.PointerEvent<HTMLElement>)
+    })
+    expect(onRangeSelectionChange).toHaveBeenLastCalledWith(
+      expect.objectContaining({ leftPx: 100, widthPx: 200 }),
+    )
+    act(() => {
+      result.current.handlers.onPointerUp({
+        pointerId: 2,
+        clientX: 100,
+        clientY: 140,
+      } as unknown as React.PointerEvent<HTMLElement>)
+    })
+    expect(onViewportXChange).toHaveBeenCalledTimes(1)
+    expect(onViewportXChange).toHaveBeenLastCalledWith({
+      viewStart: baseMs + 25_000,
+      viewEnd: baseMs + 75_000,
+    })
+    expect(onPanYChange).not.toHaveBeenCalled()
+    expect(onRangeSelectionChange).toHaveBeenLastCalledWith(null)
+
+    // pointercancel after >= 6 px drag must abort and clear preview without committing
+    act(() => {
+      result.current.handlers.onPointerDown({
+        button: 0,
+        shiftKey: true,
+        pointerId: 3,
+        clientX: 100,
+        clientY: 80,
+      } as unknown as React.PointerEvent<HTMLElement>)
+      result.current.handlers.onPointerMove({
+        pointerId: 3,
+        clientX: 160,
+        clientY: 80,
+      } as unknown as React.PointerEvent<HTMLElement>)
+      result.current.handlers.onPointerCancel({
+        pointerId: 3,
+      } as unknown as React.PointerEvent<HTMLElement>)
+    })
+    expect(onViewportXChange).toHaveBeenCalledTimes(1)
+    expect(onRangeSelectionChange).toHaveBeenLastCalledWith(null)
+
+    // Unmount during active Shift + Drag must clean up without committing
+    act(() => {
+      result.current.handlers.onPointerDown({
+        button: 0,
+        shiftKey: true,
+        pointerId: 4,
+        clientX: 100,
+        clientY: 80,
+      } as unknown as React.PointerEvent<HTMLElement>)
+      result.current.handlers.onPointerMove({
+        pointerId: 4,
+        clientX: 200,
+        clientY: 80,
+      } as unknown as React.PointerEvent<HTMLElement>)
+    })
+    unmount()
+    expect(onViewportXChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('renders dispatch-trends-selection-box inside plot area during Shift + Drag, commits >= 6 px with anchor snapshot, and ignores < 6 px / pointercancel (T005)', () => {
+    const projection: DispatchTrendsProjection = {
+      valueMode: 'avg',
+      response: {
+        edgeId: 'edge-1',
+        deviceId: 'pump-1',
+        metric: 'pressure',
+        dateStart: new Date(baseMs).toISOString(),
+        dateEnd: new Date(baseMs + 100_000).toISOString(),
+        maxPoints: 300,
+        series: [makePoint(baseMs + 20_000), makePoint(baseMs + 80_000)],
+      },
+      chartPoints: [],
+      tableRows: [],
+    }
+    const onViewportXChange = vi.fn()
+
+    const { rerender } = render(
+      <DispatchTrendsChart
+        projection={projection}
+        viewStart={baseMs}
+        viewEnd={baseMs + 100_000}
+        nowMs={baseMs + 100_000}
+        onViewportXChange={onViewportXChange}
+      />,
+    )
+
+    const plotArea = screen.getByTestId('dispatch-trends-plot-area')
+    vi.spyOn(plotArea, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 200,
+      right: 400,
+      bottom: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    // Exact 6 px threshold commit with mid-drag prop shift
+    fireEvent.pointerDown(plotArea, {
+      button: 0,
+      shiftKey: true,
+      pointerId: 10,
+      clientX: 100,
+      clientY: 80,
+    })
+    rerender(
+      <DispatchTrendsChart
+        projection={projection}
+        viewStart={baseMs + 30_000}
+        viewEnd={baseMs + 130_000}
+        nowMs={baseMs + 130_000}
+        onViewportXChange={onViewportXChange}
+      />,
+    )
+    fireEvent.pointerMove(plotArea, { pointerId: 10, clientX: 106, clientY: 80 })
+
+    const selectionBox = within(plotArea).getByTestId('dispatch-trends-selection-box')
+    expect(selectionBox).toHaveStyle({ left: '100px', width: '6px' })
+
+    fireEvent.pointerUp(plotArea, { pointerId: 10, clientX: 106, clientY: 80 })
+    expect(within(plotArea).queryByTestId('dispatch-trends-selection-box')).not.toBeInTheDocument()
+    expect(onViewportXChange).toHaveBeenCalledTimes(1)
+    expect(onViewportXChange).toHaveBeenLastCalledWith({
+      viewStart: baseMs + 25_000,
+      viewEnd: baseMs + 26_500,
+    })
+
+    // pointercancel clears overlay without committing
+    fireEvent.pointerDown(plotArea, {
+      button: 0,
+      shiftKey: true,
+      pointerId: 11,
+      clientX: 80,
+      clientY: 80,
+    })
+    fireEvent.pointerMove(plotArea, { pointerId: 11, clientX: 200, clientY: 80 })
+    expect(within(plotArea).getByTestId('dispatch-trends-selection-box')).toHaveStyle({
+      left: '80px',
+      width: '120px',
+    })
+    fireEvent.pointerCancel(plotArea, { pointerId: 11 })
+    expect(within(plotArea).queryByTestId('dispatch-trends-selection-box')).not.toBeInTheDocument()
+    expect(onViewportXChange).toHaveBeenCalledTimes(1)
+
+    // < 6 px Shift + Click does not show box or commit
+    fireEvent.pointerDown(plotArea, {
+      button: 0,
+      shiftKey: true,
+      pointerId: 12,
+      clientX: 150,
+      clientY: 80,
+    })
+    fireEvent.pointerMove(plotArea, { pointerId: 12, clientX: 155, clientY: 80 })
+    expect(within(plotArea).queryByTestId('dispatch-trends-selection-box')).not.toBeInTheDocument()
+    fireEvent.pointerUp(plotArea, { pointerId: 12, clientX: 155, clientY: 80 })
+    expect(onViewportXChange).toHaveBeenCalledTimes(1)
+  })
 })
