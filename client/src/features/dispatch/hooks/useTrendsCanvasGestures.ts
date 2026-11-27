@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState, type PointerEvent as ReactPointerEvent, type RefObject } from 'react'
+import { resolveWheelGestureIntent } from '@/features/dispatch/model/trendsGestures'
 import {
   createTrendsXScale,
   createTrendsYScale,
@@ -190,6 +191,7 @@ export function useTrendsCanvasGestures(
   const rangeSelectSessionRef = useRef<RangeSelectSession | null>(null)
   const rangeSelectionRef = useRef<TrendsCanvasRangeSelection | null>(null)
   const pendingWheelDeltaRef = useRef(0)
+  const pendingWheelPanXRef = useRef(0)
   const pendingWheelRatioRef = useRef(0.5)
   const pendingPanDeltaRef = useRef<{ dx: number; dy: number } | null>(null)
   const pendingHoverClientRef = useRef<{ clientX: number; clientY: number } | null>(null)
@@ -223,6 +225,7 @@ export function useTrendsCanvasGestures(
       const current = propsRef.current
       if (current.disabled) {
         pendingWheelDeltaRef.current = 0
+        pendingWheelPanXRef.current = 0
         pendingPanDeltaRef.current = null
         pendingHoverClientRef.current = null
         return
@@ -248,6 +251,23 @@ export function useTrendsCanvasGestures(
         })
         optimisticXRef.current = nextX
         current.onViewportXChange?.(nextX)
+      }
+
+      const wheelPanX = pendingWheelPanXRef.current
+      if (wheelPanX !== 0) {
+        pendingWheelPanXRef.current = 0
+        if (bounds && bounds.width > 0) {
+          const spanMs = optimisticXRef.current.viewEnd - optimisticXRef.current.viewStart
+          const deltaMs = (wheelPanX / bounds.width) * spanMs
+          const nextX = panViewportX({
+            viewStart: optimisticXRef.current.viewStart,
+            viewEnd: optimisticXRef.current.viewEnd,
+            deltaMs,
+            nowMs: now,
+          })
+          optimisticXRef.current = nextX
+          current.onViewportXChange?.(nextX)
+        }
       }
 
       const panDelta = pendingPanDeltaRef.current
@@ -358,14 +378,36 @@ export function useTrendsCanvasGestures(
         return
       }
 
-      event.preventDefault()
       const bounds = measureContainer(container)
+      const intent = resolveWheelGestureIntent({
+        deltaX: event.deltaX,
+        deltaY: event.deltaY,
+        deltaMode: event.deltaMode,
+        containerHeight: bounds.height,
+        ctrlKey: event.ctrlKey,
+        metaKey: event.metaKey,
+        isFocused: document.activeElement === container,
+        disabled: current.disabled,
+      })
+
+      if (!intent.preventDefault) {
+        return
+      }
+
+      event.preventDefault()
+
+      if (intent.type === 'pan-x') {
+        pendingWheelPanXRef.current += intent.deltaX
+        scheduleFrameRef.current()
+        return
+      }
+
       const ratio =
         bounds.width > 0
           ? Math.min(1, Math.max(0, (event.clientX - bounds.left) / bounds.width))
           : 0.5
 
-      pendingWheelDeltaRef.current += event.deltaY
+      pendingWheelDeltaRef.current += intent.deltaY
       pendingWheelRatioRef.current = ratio
       scheduleFrameRef.current()
     }
@@ -383,6 +425,7 @@ export function useTrendsCanvasGestures(
     dragSessionRef.current = null
     rangeSelectSessionRef.current = null
     pendingWheelDeltaRef.current = 0
+    pendingWheelPanXRef.current = 0
     pendingPanDeltaRef.current = null
     pendingHoverClientRef.current = null
     setIsDragging(false)
@@ -403,6 +446,7 @@ export function useTrendsCanvasGestures(
       rangeSelectSessionRef.current = null
       rangeSelectionRef.current = null
       pendingWheelDeltaRef.current = 0
+      pendingWheelPanXRef.current = 0
       pendingPanDeltaRef.current = null
       pendingHoverClientRef.current = null
       lastHoverStateRef.current = null
@@ -462,8 +506,12 @@ export function useTrendsCanvasGestures(
           return
         }
 
+        const container = propsRef.current.containerRef.current
+        if (container && typeof container.focus === 'function') {
+          container.focus({ preventScroll: true })
+        }
+
         if (event.shiftKey) {
-          const container = propsRef.current.containerRef.current
           if (!container) {
             return
           }

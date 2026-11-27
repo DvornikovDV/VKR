@@ -121,6 +121,7 @@ export function DispatchTrendsChart({
   const canvasRef = useRef<HTMLCanvasElement | null>(null)
   const [plotSize, setPlotSize] = useState<PlotSize>(DEFAULT_PLOT_SIZE)
   const [hoveredMatch, setHoveredMatch] = useState<TrendsCanvasHoverMatch | null>(null)
+  const [isPlotFocused, setIsPlotFocused] = useState(false)
 
   const visibleSeries = useMemo(
     () =>
@@ -451,9 +452,16 @@ export function DispatchTrendsChart({
 
         <div
           ref={plotContainerRef}
+          tabIndex={0}
           data-testid="dispatch-trends-plot-area"
           {...gestureHandlers}
-          className={`relative min-h-0 min-w-0 touch-none select-none overflow-hidden rounded border border-[#172033] bg-[#0a1220] ${
+          onFocus={() => setIsPlotFocused(true)}
+          onBlur={(event) => {
+            if (!event.currentTarget.contains(event.relatedTarget)) {
+              setIsPlotFocused(false)
+            }
+          }}
+          className={`relative min-h-0 min-w-0 touch-none select-none overflow-hidden rounded border border-[#172033] bg-[#0a1220] focus:border-[#38bdf8]/60 focus:outline-none ${
             isDragging ? 'cursor-grabbing' : 'cursor-crosshair'
           }`}
         >
@@ -462,6 +470,15 @@ export function DispatchTrendsChart({
             data-testid="dispatch-trends-canvas"
             className="block h-full w-full"
           />
+
+          {!isPlotFocused ? (
+            <div
+              data-testid="dispatch-trends-wheel-hint"
+              className="pointer-events-none absolute bottom-2 right-2 z-10 rounded border border-[#1f2a3d] bg-[#0a1220]/85 px-2 py-0.5 text-[11px] text-[#94a3b8]"
+            >
+              Клик по графику или Ctrl + колесо — масштаб по времени
+            </div>
+          ) : null}
 
           {rangeSelection ? (
             <div

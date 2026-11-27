@@ -5,6 +5,11 @@ import { DispatchTrendsChart } from '@/features/dispatch/components/DispatchTren
 import { useTrendsCanvasGestures } from '@/features/dispatch/hooks/useTrendsCanvasGestures'
 import type { DispatchTrendsProjection } from '@/features/dispatch/model/trends'
 import {
+  normalizeWheelDeltas,
+  PINCH_ZOOM_MULTIPLIER,
+  resolveWheelGestureIntent,
+} from '@/features/dispatch/model/trendsGestures'
+import {
   renderTrendsCanvas,
   syncTrendsCanvasBackingSize,
 } from '@/features/dispatch/model/trendsCanvasRenderer'
@@ -166,6 +171,8 @@ describe('trendsCanvasRenderer, useTrendsCanvasGestures, and DispatchTrendsChart
     vi.stubGlobal('cancelAnimationFrame', cancelSpy)
 
     const container = document.createElement('div')
+    container.tabIndex = 0
+    document.body.appendChild(container)
     vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
       left: 0,
       top: 0,
@@ -202,45 +209,52 @@ describe('trendsCanvasRenderer, useTrendsCanvasGestures, and DispatchTrendsChart
       { initialProps: { yScaleMode: 'auto' } },
     )
 
-    container.dispatchEvent(
-      new WheelEvent('wheel', { deltaY: -120, clientX: 200, cancelable: true }),
-    )
-    expect(onViewportXChange).not.toHaveBeenCalled()
-    expect(rafQueue.length).toBe(1)
-    rafQueue.shift()!(16)
-    expect(onViewportXChange).toHaveBeenCalledTimes(1)
-    const zoomed = onViewportXChange.mock.calls[0][0]
-    expect(zoomed.viewEnd - zoomed.viewStart).toBeLessThan(20_000)
+    try {
+      container.focus()
+      container.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: -120, clientX: 200, cancelable: true }),
+      )
+      expect(onViewportXChange).not.toHaveBeenCalled()
+      expect(rafQueue.length).toBe(1)
+      rafQueue.shift()!(16)
+      expect(onViewportXChange).toHaveBeenCalledTimes(1)
+      const zoomed = onViewportXChange.mock.calls[0][0]
+      expect(zoomed.viewEnd - zoomed.viewStart).toBeLessThan(20_000)
 
-    act(() => {
-      result.current.handlers.onPointerDown({
-        button: 0,
+      act(() => {
+        result.current.handlers.onPointerDown({
+          button: 0,
+          pointerId: 1,
+          clientX: 200,
+          clientY: 100,
+        } as unknown as React.PointerEvent<HTMLElement>)
+      })
+      result.current.handlers.onPointerMove({
         pointerId: 1,
-        clientX: 200,
-        clientY: 100,
+        clientX: 160,
+        clientY: 140,
       } as unknown as React.PointerEvent<HTMLElement>)
-    })
-    result.current.handlers.onPointerMove({
-      pointerId: 1,
-      clientX: 160,
-      clientY: 140,
-    } as unknown as React.PointerEvent<HTMLElement>)
-    rafQueue.shift()!(32)
-    expect(onViewportXChange).toHaveBeenCalledTimes(2)
-    expect(onPanYChange).not.toHaveBeenCalled()
+      rafQueue.shift()!(32)
+      expect(onViewportXChange).toHaveBeenCalledTimes(2)
+      expect(onPanYChange).not.toHaveBeenCalled()
 
-    rerender({ yScaleMode: 'manual' })
-    result.current.handlers.onPointerMove({
-      pointerId: 1,
-      clientX: 160,
-      clientY: 180,
-    } as unknown as React.PointerEvent<HTMLElement>)
-    rafQueue.shift()!(48)
-    expect(onPanYChange).toHaveBeenCalledTimes(1)
+      rerender({ yScaleMode: 'manual' })
+      result.current.handlers.onPointerMove({
+        pointerId: 1,
+        clientX: 160,
+        clientY: 180,
+      } as unknown as React.PointerEvent<HTMLElement>)
+      rafQueue.shift()!(48)
+      expect(onPanYChange).toHaveBeenCalledTimes(1)
 
-    container.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, clientX: 100, cancelable: true }))
-    unmount()
-    expect(cancelSpy).toHaveBeenCalled()
+      container.dispatchEvent(
+        new WheelEvent('wheel', { deltaY: -60, clientX: 100, cancelable: true }),
+      )
+      unmount()
+      expect(cancelSpy).toHaveBeenCalled()
+    } finally {
+      container.remove()
+    }
   })
 
   it('renders HTML/Tailwind axes, weighted summary, 5-field hover tooltip, Y slider manual lock, Reset/Auto, and ResizeObserver cleanup', () => {
@@ -759,5 +773,361 @@ describe('trendsCanvasRenderer, useTrendsCanvasGestures, and DispatchTrendsChart
     expect(within(plotArea).queryByTestId('dispatch-trends-selection-box')).not.toBeInTheDocument()
     fireEvent.pointerUp(plotArea, { pointerId: 12, clientX: 155, clientY: 80 })
     expect(onViewportXChange).toHaveBeenCalledTimes(1)
+  })
+
+  it('normalizes wheel deltas across deltaMode units, applies 4x pinch multiplier, ignores zero deltas, and resolves wheel intent (T003)', () => {
+    expect(PINCH_ZOOM_MULTIPLIER).toBe(4)
+
+    expect(
+      normalizeWheelDeltas({
+        deltaX: 12,
+        deltaY: -24,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        containerHeight: 260,
+      }),
+    ).toEqual({ normX: 12, normY: -24, isZero: false })
+
+    expect(
+      normalizeWheelDeltas({
+        deltaX: 2,
+        deltaY: -3,
+        deltaMode: WheelEvent.DOM_DELTA_LINE,
+        containerHeight: 260,
+      }),
+    ).toEqual({ normX: 32, normY: -48, isZero: false })
+
+    expect(
+      normalizeWheelDeltas({
+        deltaX: 0,
+        deltaY: 1,
+        deltaMode: WheelEvent.DOM_DELTA_PAGE,
+        containerHeight: 120,
+      }),
+    ).toEqual({ normX: 0, normY: 200, isZero: false })
+
+    expect(
+      normalizeWheelDeltas({
+        deltaX: 0,
+        deltaY: -1,
+        deltaMode: WheelEvent.DOM_DELTA_PAGE,
+        containerHeight: 320,
+      }),
+    ).toEqual({ normX: 0, normY: -320, isZero: false })
+
+    expect(
+      normalizeWheelDeltas({
+        deltaX: 0,
+        deltaY: -10,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        containerHeight: 260,
+        ctrlKey: true,
+      }),
+    ).toEqual({ normX: 0, normY: -40, isZero: false })
+
+    expect(
+      normalizeWheelDeltas({
+        deltaX: 0,
+        deltaY: 5,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        containerHeight: 260,
+        metaKey: true,
+      }),
+    ).toEqual({ normX: 0, normY: 20, isZero: false })
+
+    expect(
+      normalizeWheelDeltas({
+        deltaX: 0,
+        deltaY: 0,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        containerHeight: 260,
+        ctrlKey: true,
+      }),
+    ).toEqual({ normX: 0, normY: 0, isZero: true })
+
+    expect(
+      resolveWheelGestureIntent({
+        deltaX: 0,
+        deltaY: 0,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        containerHeight: 260,
+        isFocused: true,
+        ctrlKey: true,
+      }),
+    ).toEqual({ type: 'noop', preventDefault: false })
+
+    expect(
+      resolveWheelGestureIntent({
+        deltaX: 0,
+        deltaY: 120,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        containerHeight: 260,
+        isFocused: false,
+      }),
+    ).toEqual({ type: 'passthrough', preventDefault: false })
+
+    expect(
+      resolveWheelGestureIntent({
+        deltaX: 40,
+        deltaY: -10,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        containerHeight: 260,
+        isFocused: false,
+        ctrlKey: true,
+      }),
+    ).toEqual({ type: 'zoom', preventDefault: true, deltaY: -40 })
+
+    expect(
+      resolveWheelGestureIntent({
+        deltaX: -60,
+        deltaY: 20,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        containerHeight: 260,
+        isFocused: true,
+      }),
+    ).toEqual({ type: 'pan-x', preventDefault: true, deltaX: -60 })
+
+    expect(
+      resolveWheelGestureIntent({
+        deltaX: 10,
+        deltaY: -30,
+        deltaMode: WheelEvent.DOM_DELTA_PIXEL,
+        containerHeight: 260,
+        isFocused: true,
+      }),
+    ).toEqual({ type: 'zoom', preventDefault: true, deltaY: -30 })
+  })
+
+  it('gates wheel preventDefault on focus or ctrl/meta pinch, pans on focused deltaX, and guards missing .focus (T004)', () => {
+    const rafQueue: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
+    const container = document.createElement('div')
+    container.tabIndex = 0
+    document.body.appendChild(container)
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 200,
+      right: 400,
+      bottom: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    const containerRef = createRef<HTMLElement>()
+    containerRef.current = container
+
+    const onViewportXChange = vi.fn()
+    const { result, unmount } = renderHook(() =>
+      useTrendsCanvasGestures({
+        containerRef,
+        series: [],
+        viewStart: baseMs,
+        viewEnd: baseMs + 20_000,
+        yScaleMode: 'auto',
+        yBounds: { yMin: 0, yMax: 100 },
+        nowMs: baseMs + 100_000,
+        onViewportXChange,
+      }),
+    )
+
+    try {
+      // Unfocused unmodified wheel passes through for page scroll without preventDefault
+      const unfocusedWheel = new WheelEvent('wheel', {
+        deltaY: 120,
+        clientX: 200,
+        cancelable: true,
+      })
+      const dispatchAllowed = container.dispatchEvent(unfocusedWheel)
+      expect(dispatchAllowed).toBe(true)
+      expect(unfocusedWheel.defaultPrevented).toBe(false)
+      expect(rafQueue).toHaveLength(0)
+      expect(onViewportXChange).not.toHaveBeenCalled()
+
+      // Unfocused ctrlKey pinch zooms X and calls preventDefault
+      const pinchWheel = new WheelEvent('wheel', {
+        deltaY: -30,
+        clientX: 200,
+        ctrlKey: true,
+        cancelable: true,
+      })
+      expect(container.dispatchEvent(pinchWheel)).toBe(false)
+      expect(pinchWheel.defaultPrevented).toBe(true)
+      expect(rafQueue).toHaveLength(1)
+      rafQueue.shift()!(16)
+      expect(onViewportXChange).toHaveBeenCalledTimes(1)
+      const pinchedWindow = onViewportXChange.mock.calls[0][0]
+      expect(pinchedWindow.viewEnd - pinchedWindow.viewStart).toBeLessThan(20_000)
+
+      // pointerdown focuses container with preventScroll: true and enables deltaX horizontal pan
+      const focusSpy = vi.spyOn(container, 'focus')
+      act(() => {
+        result.current.handlers.onPointerDown({
+          button: 0,
+          pointerId: 1,
+          clientX: 200,
+          clientY: 100,
+        } as unknown as React.PointerEvent<HTMLElement>)
+        result.current.handlers.onPointerUp({
+          pointerId: 1,
+          clientX: 200,
+          clientY: 100,
+        } as unknown as React.PointerEvent<HTMLElement>)
+      })
+      expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+      expect(document.activeElement).toBe(container)
+
+      const panLeftWheel = new WheelEvent('wheel', {
+        deltaX: -100,
+        deltaY: 10,
+        clientX: 200,
+        cancelable: true,
+      })
+      expect(container.dispatchEvent(panLeftWheel)).toBe(false)
+      expect(panLeftWheel.defaultPrevented).toBe(true)
+      rafQueue.shift()!(32)
+      expect(onViewportXChange).toHaveBeenCalledTimes(2)
+      expect(onViewportXChange.mock.calls[1][0].viewEnd).toBeLessThan(pinchedWindow.viewEnd)
+    } finally {
+      unmount()
+      container.remove()
+    }
+
+    // Detached element lacking .focus() must not throw on pointerdown
+    const noFocusElement = document.createElement('div')
+    Object.defineProperty(noFocusElement, 'focus', {
+      value: undefined,
+      configurable: true,
+    })
+    vi.spyOn(noFocusElement, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 200,
+      right: 400,
+      bottom: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    const bareRef = createRef<HTMLElement>()
+    bareRef.current = noFocusElement
+    const { result: bareResult, unmount: unmountBare } = renderHook(() =>
+      useTrendsCanvasGestures({
+        containerRef: bareRef,
+        series: [],
+        viewStart: baseMs,
+        viewEnd: baseMs + 20_000,
+        yScaleMode: 'auto',
+        yBounds: { yMin: 0, yMax: 100 },
+        nowMs: baseMs + 100_000,
+      }),
+    )
+    expect(() =>
+      act(() => {
+        bareResult.current.handlers.onPointerDown({
+          button: 0,
+          pointerId: 1,
+          clientX: 100,
+          clientY: 50,
+        } as unknown as React.PointerEvent<HTMLElement>)
+      }),
+    ).not.toThrow()
+    unmountBare()
+  })
+
+  it('adds tabIndex=0 and wheel activation hint to plot area, focuses on pointerdown, and keeps unfocused scroll unimpeded (T004)', () => {
+    const rafQueue: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
+    const projection: DispatchTrendsProjection = {
+      valueMode: 'avg',
+      response: {
+        edgeId: 'edge-1',
+        deviceId: 'pump-1',
+        metric: 'pressure',
+        dateStart: new Date(baseMs).toISOString(),
+        dateEnd: new Date(baseMs + 60_000).toISOString(),
+        maxPoints: 300,
+        series: [makePoint(baseMs + 10_000), makePoint(baseMs + 50_000)],
+      },
+      chartPoints: [],
+      tableRows: [],
+    }
+    const onViewportXChange = vi.fn()
+
+    render(
+      <DispatchTrendsChart
+        projection={projection}
+        viewStart={baseMs}
+        viewEnd={baseMs + 60_000}
+        nowMs={baseMs + 120_000}
+        onViewportXChange={onViewportXChange}
+      />,
+    )
+
+    const plotArea = screen.getByTestId('dispatch-trends-plot-area')
+    expect(plotArea).toHaveAttribute('tabindex', '0')
+    expect(screen.getByTestId('dispatch-trends-wheel-hint')).toBeInTheDocument()
+
+    vi.spyOn(plotArea, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 600,
+      height: 240,
+      right: 600,
+      bottom: 240,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    // Unfocused unmodified vertical wheel does not call preventDefault
+    const unfocusedWheel = new WheelEvent('wheel', {
+      deltaY: 100,
+      clientX: 300,
+      cancelable: true,
+    })
+    expect(plotArea.dispatchEvent(unfocusedWheel)).toBe(true)
+    expect(unfocusedWheel.defaultPrevented).toBe(false)
+    expect(onViewportXChange).not.toHaveBeenCalled()
+
+    // pointerdown focuses plotArea, hides hint, and activates unmodified wheel zoom
+    const focusSpy = vi.spyOn(plotArea, 'focus')
+    fireEvent.pointerDown(plotArea, { button: 0, pointerId: 1, clientX: 300, clientY: 120 })
+    fireEvent.pointerUp(plotArea, { pointerId: 1, clientX: 300, clientY: 120 })
+    expect(focusSpy).toHaveBeenCalledWith({ preventScroll: true })
+    expect(document.activeElement).toBe(plotArea)
+    expect(screen.queryByTestId('dispatch-trends-wheel-hint')).not.toBeInTheDocument()
+
+    const focusedZoomWheel = new WheelEvent('wheel', {
+      deltaY: -120,
+      clientX: 300,
+      cancelable: true,
+    })
+    expect(plotArea.dispatchEvent(focusedZoomWheel)).toBe(false)
+    expect(focusedZoomWheel.defaultPrevented).toBe(true)
+    act(() => {
+      while (rafQueue.length > 0) {
+        rafQueue.shift()!(16)
+      }
+    })
+    expect(onViewportXChange).toHaveBeenCalledTimes(1)
+    expect(
+      onViewportXChange.mock.calls[0][0].viewEnd - onViewportXChange.mock.calls[0][0].viewStart,
+    ).toBeLessThan(60_000)
+
+    // Blur restores the wheel hint
+    fireEvent.blur(plotArea)
+    expect(screen.getByTestId('dispatch-trends-wheel-hint')).toBeInTheDocument()
   })
 })
