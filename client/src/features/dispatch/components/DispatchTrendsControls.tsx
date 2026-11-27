@@ -1,12 +1,14 @@
+import { useEffect, useMemo, useRef, useState, type FocusEvent, type KeyboardEvent } from 'react'
 import { RefreshCw } from 'lucide-react'
 import { TELEMETRY_HISTORY_MAX_POINTS } from '@/shared/api/telemetryHistory'
 import {
+  DISPATCH_TRENDS_PRESETS,
   DISPATCH_TRENDS_VALUE_MODES,
   DISPATCH_TRENDS_VIEW_MODES,
-  fromDispatchTrendsDateTimeLocalValue,
-  toDispatchTrendsDateTimeLocalValue,
+  formatDispatchTrendsLocalInput,
   type DispatchTrendsFilter,
   type DispatchTrendsNumericMetricOption,
+  type DispatchTrendsPreset,
   type DispatchTrendsValueMode,
   type DispatchTrendsViewMode,
 } from '@/features/dispatch/model/trends'
@@ -14,10 +16,14 @@ import {
 interface DispatchTrendsControlsProps {
   filter: DispatchTrendsFilter
   metricOptions: DispatchTrendsNumericMetricOption[]
+  activePreset: DispatchTrendsPreset | null
   validationMessage: string | null
   isCatalogLoading: boolean
   isHistoryLoading: boolean
   onFilterChange: (patch: Partial<DispatchTrendsFilter>) => void
+  onSelectPreset: (preset: DispatchTrendsPreset) => void
+  onCommitRange: (startText: string, endText: string) => boolean
+  onClearRangeError?: () => void
   onRefresh: () => void
 }
 
@@ -39,13 +45,40 @@ function parseMaxPoints(value: string): number {
 export function DispatchTrendsControls({
   filter,
   metricOptions,
+  activePreset,
   validationMessage,
   isCatalogLoading,
   isHistoryLoading,
   onFilterChange,
+  onSelectPreset,
+  onCommitRange,
+  onClearRangeError,
   onRefresh,
 }: DispatchTrendsControlsProps) {
   const metricValue = toMetricValue(filter)
+  const committedStartText = useMemo(
+    () => formatDispatchTrendsLocalInput(filter.dateStart),
+    [filter.dateStart],
+  )
+  const committedEndText = useMemo(
+    () => formatDispatchTrendsLocalInput(filter.dateEnd),
+    [filter.dateEnd],
+  )
+  const [startDraft, setStartDraft] = useState(committedStartText)
+  const [endDraft, setEndDraft] = useState(committedEndText)
+  const startInputRef = useRef<HTMLInputElement | null>(null)
+  const endInputRef = useRef<HTMLInputElement | null>(null)
+
+  useEffect(() => {
+    setStartDraft(committedStartText)
+  }, [committedStartText])
+
+  useEffect(() => {
+    setEndDraft(committedEndText)
+  }, [committedEndText])
+
+  const isRangeDraftDirty =
+    startDraft.trim() !== committedStartText || endDraft.trim() !== committedEndText
   const refreshDisabled = Boolean(validationMessage) || isCatalogLoading || isHistoryLoading
 
   function handleMetricChange(value: string) {
@@ -64,12 +97,35 @@ export function DispatchTrendsControls({
     onFilterChange({ viewMode })
   }
 
+  function handleRangeKeyDown(event: KeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') {
+      return
+    }
+    event.preventDefault()
+    onCommitRange(startDraft, endDraft)
+  }
+
+  function handleRangeBlur(event: FocusEvent<HTMLInputElement>) {
+    const nextTarget = event.relatedTarget
+    if (nextTarget === startInputRef.current || nextTarget === endInputRef.current) {
+      return
+    }
+    if (!isRangeDraftDirty) {
+      return
+    }
+    onCommitRange(startDraft, endDraft)
+  }
+
   return (
     <form
       aria-label="Фильтры трендов"
-      className="grid flex-shrink-0 gap-2 border-b border-[#1f2a3d] bg-[#0a1220] p-3 text-sm text-[#cbd5e1] md:grid-cols-2 lg:grid-cols-[minmax(14rem,1.4fr)_repeat(3,minmax(8.5rem,1fr))] xl:grid-cols-[minmax(16rem,1.5fr)_repeat(3,minmax(9rem,1fr))_minmax(18rem,auto)_auto]"
+      className="grid flex-shrink-0 gap-2 border-b border-[#1f2a3d] bg-[#0a1220] p-3 text-sm text-[#cbd5e1] md:grid-cols-2 lg:grid-cols-[minmax(14rem,1.4fr)_repeat(3,minmax(8.5rem,1fr))] xl:grid-cols-[minmax(16rem,1.5fr)_repeat(3,minmax(9.5rem,1fr))_minmax(18rem,auto)_auto]"
       onSubmit={(event) => {
         event.preventDefault()
+        if (isRangeDraftDirty) {
+          onCommitRange(startDraft, endDraft)
+          return
+        }
         onRefresh()
       }}
     >
@@ -98,26 +154,38 @@ export function DispatchTrendsControls({
       <label className="flex min-w-0 flex-col gap-1">
         <span className="text-xs font-medium uppercase tracking-wide text-[#94a3b8]">Начало</span>
         <input
+          ref={startInputRef}
           aria-label="Дата начала"
-          type="datetime-local"
-          value={toDispatchTrendsDateTimeLocalValue(filter.dateStart)}
-          onChange={(event) =>
-            onFilterChange({ dateStart: fromDispatchTrendsDateTimeLocalValue(event.target.value) })
-          }
-          className="min-h-9 rounded border border-[#334155] bg-[#0f1929] px-2 py-1 text-sm text-white"
+          type="text"
+          inputMode="numeric"
+          placeholder="YYYY-MM-DD HH:mm:ss"
+          value={startDraft}
+          onChange={(event) => {
+            setStartDraft(event.target.value)
+            onClearRangeError?.()
+          }}
+          onKeyDown={handleRangeKeyDown}
+          onBlur={handleRangeBlur}
+          className="min-h-9 rounded border border-[#334155] bg-[#0f1929] px-2 py-1 text-sm text-white tabular-nums"
         />
       </label>
 
       <label className="flex min-w-0 flex-col gap-1">
         <span className="text-xs font-medium uppercase tracking-wide text-[#94a3b8]">Конец</span>
         <input
+          ref={endInputRef}
           aria-label="Дата окончания"
-          type="datetime-local"
-          value={toDispatchTrendsDateTimeLocalValue(filter.dateEnd)}
-          onChange={(event) =>
-            onFilterChange({ dateEnd: fromDispatchTrendsDateTimeLocalValue(event.target.value) })
-          }
-          className="min-h-9 rounded border border-[#334155] bg-[#0f1929] px-2 py-1 text-sm text-white"
+          type="text"
+          inputMode="numeric"
+          placeholder="YYYY-MM-DD HH:mm:ss"
+          value={endDraft}
+          onChange={(event) => {
+            setEndDraft(event.target.value)
+            onClearRangeError?.()
+          }}
+          onKeyDown={handleRangeKeyDown}
+          onBlur={handleRangeBlur}
+          className="min-h-9 rounded border border-[#334155] bg-[#0f1929] px-2 py-1 text-sm text-white tabular-nums"
         />
       </label>
 
@@ -144,10 +212,7 @@ export function DispatchTrendsControls({
           </legend>
           <div className={segmentedGroupClassName}>
             {DISPATCH_TRENDS_VALUE_MODES.map((valueMode) => (
-              <label
-                key={valueMode}
-                className={segmentedOptionClassName}
-              >
+              <label key={valueMode} className={segmentedOptionClassName}>
                 <input
                   className="sr-only"
                   type="radio"
@@ -168,10 +233,7 @@ export function DispatchTrendsControls({
           </legend>
           <div className={segmentedGroupClassName}>
             {DISPATCH_TRENDS_VIEW_MODES.map((viewMode) => (
-              <label
-                key={viewMode}
-                className={segmentedOptionClassName}
-              >
+              <label key={viewMode} className={segmentedOptionClassName}>
                 <input
                   className="sr-only"
                   type="radio"
@@ -201,6 +263,35 @@ export function DispatchTrendsControls({
           />
           <span>{isHistoryLoading ? 'Загрузка...' : 'Обновить тренды'}</span>
         </button>
+      </div>
+
+      <div
+        role="group"
+        aria-label="Быстрые интервалы"
+        className="flex flex-wrap items-center gap-1.5 md:col-span-2 lg:col-span-4 xl:col-span-6"
+      >
+        <span className="text-xs font-medium uppercase tracking-wide text-[#94a3b8]">
+          Интервал:
+        </span>
+        {DISPATCH_TRENDS_PRESETS.map((preset) => {
+          const isSelected = activePreset === preset
+          return (
+            <button
+              key={preset}
+              type="button"
+              data-testid={`dispatch-trends-preset-${preset}`}
+              aria-pressed={isSelected}
+              onClick={() => onSelectPreset(preset)}
+              className={`rounded border px-2 py-0.5 text-xs font-semibold transition ${
+                isSelected
+                  ? 'border-[#38bdf8] bg-[#164e63] text-white'
+                  : 'border-[#334155] bg-[#0f1929] text-[#cbd5e1] hover:border-[#38bdf8] hover:text-white'
+              }`}
+            >
+              {preset}
+            </button>
+          )
+        })}
       </div>
 
       {validationMessage ? (
