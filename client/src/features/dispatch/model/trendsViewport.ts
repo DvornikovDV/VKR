@@ -52,10 +52,32 @@ export interface ResolveViewportYBoundsParams {
   fallbackBounds?: DispatchTrendsYBounds | null
 }
 
+export interface DispatchTrendsWindowSummary {
+  count: number
+  min: number | null
+  max: number | null
+  avg: number | null
+  last: number | null
+}
+
+export interface ShouldReloadTrendsWindowParams {
+  viewStart: number
+  viewEnd: number
+  loadedStart: number | null
+  loadedEnd: number | null
+  loadedMaxPoints: number | null
+  activeMaxPoints: number
+  loadedSeries: readonly Pick<TelemetryHistoryPoint, 'pointTime'>[]
+  visibleCount?: number
+}
+
 const DEFAULT_FALLBACK_Y_BOUNDS: DispatchTrendsYBounds = { yMin: 0, yMax: 1 }
 const AUTO_Y_PADDING_RATIO = 0.05
 const FLAT_NONZERO_PADDING_RATIO = 0.1
 const MIN_Y_SPAN = 1e-6
+const RELOAD_MIN_VISIBLE_RATIO = 0.4
+const MIN_RELOAD_VISIBLE_POINTS = 2
+const RAW_INTERVAL_MS = 1_000
 
 function isValidYBounds(bounds: DispatchTrendsYBounds | null | undefined): bounds is DispatchTrendsYBounds {
   return (
@@ -283,4 +305,179 @@ export function resolveViewportYBounds({
   }
 
   return computeAutoYBounds(points, valueMode, fallbackBounds)
+}
+
+function findVisibleLowerBound<T extends Pick<TelemetryHistoryPoint, 'pointTime'>>(
+  series: readonly T[],
+  startMs: number,
+): number {
+  let low = 0
+  let high = series.length
+
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (Date.parse(series[mid].pointTime) < startMs) {
+      low = mid + 1
+    } else {
+      high = mid
+    }
+  }
+
+  return low
+}
+
+function findVisibleUpperBound<T extends Pick<TelemetryHistoryPoint, 'pointTime'>>(
+  series: readonly T[],
+  startIndex: number,
+  endMs: number,
+): number {
+  let low = startIndex
+  let high = series.length
+
+  while (low < high) {
+    const mid = (low + high) >>> 1
+    if (Date.parse(series[mid].pointTime) <= endMs) {
+      low = mid + 1
+    } else {
+      high = mid
+    }
+  }
+
+  return low
+}
+
+/**
+ * Slices a time-sorted telemetry series to points strictly inside [viewStart, viewEnd]
+ * using O(log N) binary-search bounds lookup so overscan points stay excluded.
+ */
+export function sliceSeriesToVisibleWindow<T extends Pick<TelemetryHistoryPoint, 'pointTime'>>(
+  series: readonly T[],
+  viewStart: number,
+  viewEnd: number,
+): T[] {
+  if (series.length === 0 || !Number.isFinite(viewStart) || !Number.isFinite(viewEnd)) {
+    return []
+  }
+
+  const startMs = Math.min(viewStart, viewEnd)
+  const endMs = Math.max(viewStart, viewEnd)
+  const startIndex = findVisibleLowerBound(series, startMs)
+  const endIndex = findVisibleUpperBound(series, startIndex, endMs)
+
+  return series.slice(startIndex, endIndex)
+}
+
+/**
+ * Computes the visible-window weighted summary (sum(avg * count) / sum(count)),
+ * returning count: 0 and null aggregates (never NaN) when the visible slice is empty.
+ */
+export function computeVisibleWindowSummary(
+  visibleSeries: readonly TelemetryHistoryPoint[],
+): DispatchTrendsWindowSummary {
+  if (visibleSeries.length === 0) {
+    return {
+      count: 0,
+      min: null,
+      max: null,
+      avg: null,
+      last: null,
+    }
+  }
+
+  let minValue = Infinity
+  let maxValue = -Infinity
+  let hasMin = false
+  let hasMax = false
+  let lastValue: number | null = null
+  let totalCount = 0
+  let weightedSum = 0
+  let totalWeight = 0
+
+  for (const point of visibleSeries) {
+    if (Number.isFinite(point.min)) {
+      hasMin = true
+      if (point.min < minValue) {
+        minValue = point.min
+      }
+    }
+
+    if (Number.isFinite(point.max)) {
+      hasMax = true
+      if (point.max > maxValue) {
+        maxValue = point.max
+      }
+    }
+
+    if (Number.isFinite(point.last)) {
+      lastValue = point.last
+    }
+
+    if (Number.isFinite(point.count) && point.count > 0) {
+      totalCount += point.count
+      if (Number.isFinite(point.avg)) {
+        weightedSum += point.avg * point.count
+        totalWeight += point.count
+      }
+    }
+  }
+
+  return {
+    count: totalCount,
+    min: hasMin ? minValue : null,
+    max: hasMax ? maxValue : null,
+    avg: totalWeight > 0 ? weightedSum / totalWeight : null,
+    last: lastValue,
+  }
+}
+
+/**
+ * Determines whether a viewport change requires a background history reload
+ * based on buffer bounds, active maxPoints changes, and maxPoints-parameterized bucket density.
+ */
+export function shouldReloadTrendsWindow({
+  viewStart,
+  viewEnd,
+  loadedStart,
+  loadedEnd,
+  loadedMaxPoints,
+  activeMaxPoints,
+  loadedSeries,
+  visibleCount,
+}: ShouldReloadTrendsWindowParams): boolean {
+  if (
+    loadedStart === null ||
+    loadedEnd === null ||
+    loadedMaxPoints === null ||
+    !Number.isFinite(loadedStart) ||
+    !Number.isFinite(loadedEnd)
+  ) {
+    return true
+  }
+
+  if (viewStart < loadedStart || viewEnd > loadedEnd) {
+    return true
+  }
+
+  if (activeMaxPoints !== loadedMaxPoints) {
+    return true
+  }
+
+  const safeLoadedMaxPoints = Math.max(1, loadedMaxPoints)
+  const maybeBucketed =
+    loadedSeries.length >= safeLoadedMaxPoints &&
+    (loadedEnd - loadedStart) / safeLoadedMaxPoints > RAW_INTERVAL_MS
+
+  if (!maybeBucketed) {
+    return false
+  }
+
+  const safeActiveMaxPoints = Math.max(1, activeMaxPoints)
+  const countInView =
+    visibleCount ?? sliceSeriesToVisibleWindow(loadedSeries, viewStart, viewEnd).length
+  const minVisibleThreshold = Math.max(
+    MIN_RELOAD_VISIBLE_POINTS,
+    Math.floor(safeActiveMaxPoints * RELOAD_MIN_VISIBLE_RATIO),
+  )
+
+  return countInView < minVisibleThreshold
 }
