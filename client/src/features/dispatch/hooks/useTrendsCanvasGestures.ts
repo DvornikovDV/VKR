@@ -55,6 +55,16 @@ interface DragSession {
   lastClientY: number
 }
 
+interface HoverEmissionState {
+  pointTime: string
+  valueMode: 'min' | 'max' | 'avg' | 'last'
+  viewStart: number
+  viewEnd: number
+  yMin: number
+  yMax: number
+  series: readonly TelemetryHistoryPoint[]
+}
+
 const WHEEL_ZOOM_SENSITIVITY = 0.0015
 const MIN_WHEEL_FACTOR_PER_FRAME = 0.5
 const MAX_WHEEL_FACTOR_PER_FRAME = 2
@@ -117,7 +127,7 @@ export function useTrendsCanvasGestures(
   const pendingWheelRatioRef = useRef(0.5)
   const pendingPanDeltaRef = useRef<{ dx: number; dy: number } | null>(null)
   const pendingHoverClientRef = useRef<{ clientX: number; clientY: number } | null>(null)
-  const lastHoverKeyRef = useRef<string | null>(null)
+  const lastHoverStateRef = useRef<HoverEmissionState | null>(null)
 
   const scheduleFrameRef = useRef<() => void>(() => {})
 
@@ -210,14 +220,31 @@ export function useTrendsCanvasGestures(
         const match = findNearestHistoryPoint(current.series, targetTimeMs, maxDistanceMs)
         const valueMode = current.valueMode ?? 'avg'
         if (!match) {
-          if (lastHoverKeyRef.current !== null) {
-            lastHoverKeyRef.current = null
+          if (lastHoverStateRef.current !== null) {
+            lastHoverStateRef.current = null
             current.onHoverChange?.(null)
           }
         } else {
-          const key = `${match.point.pointTime}:${valueMode}`
-          if (lastHoverKeyRef.current !== key) {
-            lastHoverKeyRef.current = key
+          const prev = lastHoverStateRef.current
+          const isSameHoverTarget =
+            prev !== null &&
+            prev.pointTime === match.point.pointTime &&
+            prev.valueMode === valueMode &&
+            prev.viewStart === activeX.viewStart &&
+            prev.viewEnd === activeX.viewEnd &&
+            prev.yMin === activeY.yMin &&
+            prev.yMax === activeY.yMax &&
+            prev.series === current.series
+          if (!isSameHoverTarget) {
+            lastHoverStateRef.current = {
+              pointTime: match.point.pointTime,
+              valueMode,
+              viewStart: activeX.viewStart,
+              viewEnd: activeX.viewEnd,
+              yMin: activeY.yMin,
+              yMax: activeY.yMax,
+              series: current.series,
+            }
             current.onHoverChange?.({
               point: match.point,
               timestampMs: match.timestampMs,
@@ -270,7 +297,7 @@ export function useTrendsCanvasGestures(
       pendingWheelDeltaRef.current = 0
       pendingPanDeltaRef.current = null
       pendingHoverClientRef.current = null
-      lastHoverKeyRef.current = null
+      lastHoverStateRef.current = null
     }
   }, [])
 
@@ -352,8 +379,8 @@ export function useTrendsCanvasGestures(
 
       onPointerLeave() {
         pendingHoverClientRef.current = null
-        if (!dragSessionRef.current && lastHoverKeyRef.current !== null) {
-          lastHoverKeyRef.current = null
+        if (!dragSessionRef.current && lastHoverStateRef.current !== null) {
+          lastHoverStateRef.current = null
           propsRef.current.onHoverChange?.(null)
         }
       },

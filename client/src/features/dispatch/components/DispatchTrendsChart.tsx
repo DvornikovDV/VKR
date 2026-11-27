@@ -19,6 +19,7 @@ import {
   computeNiceYTicks,
   createTrendsXScale,
   createTrendsYScale,
+  resolveExpectedGapIntervalMs,
 } from '@/features/dispatch/model/trendsScales'
 import {
   computeVisibleWindowSummary,
@@ -157,6 +158,9 @@ export function DispatchTrendsChart({
       return bucketStepMs
     }
     const maxPoints = Math.max(1, projection.response.maxPoints || 1)
+    if (projection.response.series.length < maxPoints) {
+      return undefined
+    }
     const responseStart = Date.parse(projection.response.dateStart)
     const responseEnd = Date.parse(projection.response.dateEnd)
     if (Number.isFinite(responseStart) && Number.isFinite(responseEnd) && responseEnd > responseStart) {
@@ -164,7 +168,23 @@ export function DispatchTrendsChart({
       return candidate > 1_000 ? candidate : undefined
     }
     return undefined
-  }, [bucketStepMs, projection.response.dateEnd, projection.response.dateStart, projection.response.maxPoints])
+  }, [
+    bucketStepMs,
+    projection.response.dateEnd,
+    projection.response.dateStart,
+    projection.response.maxPoints,
+    projection.response.series.length,
+  ])
+
+  const resolvedExpectedIntervalMs = useMemo(
+    () =>
+      resolveExpectedGapIntervalMs({
+        series: projection.response.series,
+        expectedIntervalMs,
+        bucketStepMs: resolvedBucketStepMs,
+      }),
+    [expectedIntervalMs, projection.response.series, resolvedBucketStepMs],
+  )
 
   const xTicks = useMemo(
     () => computeAdaptiveXTicks(effectiveViewStart, effectiveViewEnd, 6),
@@ -262,8 +282,11 @@ export function DispatchTrendsChart({
     projection.response.edgeId,
     projection.response.deviceId,
     projection.response.metric,
+    projection.valueMode,
     effectiveViewStart,
     effectiveViewEnd,
+    activeYBounds.yMin,
+    activeYBounds.yMax,
   ])
 
   useEffect(() => {
@@ -293,19 +316,19 @@ export function DispatchTrendsChart({
       xTicks,
       yTicks,
       hoveredPoint: hoveredMatch?.point ?? null,
-      expectedIntervalMs,
+      expectedIntervalMs: resolvedExpectedIntervalMs,
       bucketStepMs: resolvedBucketStepMs,
     })
   }, [
     activeYBounds,
     effectiveViewEnd,
     effectiveViewStart,
-    expectedIntervalMs,
     hoveredMatch,
     plotSize.height,
     plotSize.width,
     projection.valueMode,
     resolvedBucketStepMs,
+    resolvedExpectedIntervalMs,
     visibleSeries,
     xTicks,
     yTicks,

@@ -372,4 +372,132 @@ describe('trendsCanvasRenderer, useTrendsCanvasGestures, and DispatchTrendsChart
     unmount()
     expect(disconnectSpy).toHaveBeenCalled()
   })
+
+  it('re-emits hover tooltip on the same point after zoom/pan changes viewport bounds (T027)', () => {
+    const rafQueue: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
+    const points: TelemetryHistoryPoint[] = [
+      makePoint(baseMs + 10_000, { avg: 12 }),
+      makePoint(baseMs + 20_000, { avg: 24 }),
+    ]
+    const projection: DispatchTrendsProjection = {
+      valueMode: 'avg',
+      response: {
+        edgeId: 'edge-1',
+        deviceId: 'pump-1',
+        metric: 'pressure',
+        dateStart: new Date(baseMs).toISOString(),
+        dateEnd: new Date(baseMs + 30_000).toISOString(),
+        maxPoints: 300,
+        series: points,
+      },
+      chartPoints: [],
+      tableRows: [],
+    }
+
+    const { rerender } = render(
+      <DispatchTrendsChart
+        projection={projection}
+        viewStart={baseMs}
+        viewEnd={baseMs + 30_000}
+      />,
+    )
+
+    const plotArea = screen.getByTestId('dispatch-trends-plot-area')
+    vi.spyOn(plotArea, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 640,
+      height: 260,
+      right: 640,
+      bottom: 260,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    // Hover near second bucket (20_000ms out of 30_000ms -> ~427px)
+    fireEvent.pointerMove(plotArea, { clientX: 427, clientY: 120 })
+    act(() => {
+      while (rafQueue.length > 0) {
+        rafQueue.shift()!(16)
+      }
+    })
+    expect(screen.getByTestId('dispatch-trends-tooltip')).toHaveTextContent('avg24')
+
+    // Zoom into [baseMs + 5_000, baseMs + 25_000]: tooltip clears, same bucket is now at 480px
+    rerender(
+      <DispatchTrendsChart
+        projection={projection}
+        viewStart={baseMs + 5_000}
+        viewEnd={baseMs + 25_000}
+      />,
+    )
+    expect(screen.queryByTestId('dispatch-trends-tooltip')).not.toBeInTheDocument()
+
+    fireEvent.pointerMove(plotArea, { clientX: 480, clientY: 120 })
+    act(() => {
+      while (rafQueue.length > 0) {
+        rafQueue.shift()!(32)
+      }
+    })
+    expect(screen.getByTestId('dispatch-trends-tooltip')).toHaveTextContent('avg24')
+  })
+
+  it('breaks lines across telemetry gaps on sparse wide-window raw series and zoomed slices (T028)', () => {
+    const canvasSpy = createMock2dContext()
+    vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(canvasSpy.ctx)
+
+    // 4 raw 1s points inside a 24h query window (length 4 < maxPoints 300) with a 60s gap in the middle
+    const series: TelemetryHistoryPoint[] = [
+      makePoint(baseMs, { avg: 10 }),
+      makePoint(baseMs + 1_000, { avg: 12 }),
+      makePoint(baseMs + 61_000, { avg: 20 }),
+      makePoint(baseMs + 62_000, { avg: 22 }),
+    ]
+    const projection: DispatchTrendsProjection = {
+      valueMode: 'avg',
+      response: {
+        edgeId: 'edge-1',
+        deviceId: 'pump-1',
+        metric: 'pressure',
+        dateStart: new Date(baseMs - 86_400_000 + 65_000).toISOString(),
+        dateEnd: new Date(baseMs + 65_000).toISOString(),
+        maxPoints: 300,
+        series,
+      },
+      chartPoints: [],
+      tableRows: [],
+    }
+
+    const { rerender } = render(
+      <DispatchTrendsChart
+        projection={projection}
+        viewStart={baseMs}
+        viewEnd={baseMs + 65_000}
+      />,
+    )
+
+    expect(canvasSpy.operations.filter((op) => op === 'stroke:#38bdf8')).toHaveLength(2)
+    expect(
+      canvasSpy.operations.filter((op) => op === 'fill:rgba(56, 189, 248, 0.16)'),
+    ).toHaveLength(2)
+
+    // Zoom so only the 2 gap-boundary points (baseMs + 1_000 and baseMs + 61_000) remain visible
+    canvasSpy.operations.length = 0
+    rerender(
+      <DispatchTrendsChart
+        projection={projection}
+        viewStart={baseMs + 1_000}
+        viewEnd={baseMs + 61_000}
+      />,
+    )
+
+    expect(canvasSpy.operations.filter((op) => op === 'stroke:#38bdf8')).toHaveLength(0)
+  })
 })
