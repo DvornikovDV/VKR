@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { beforeEach, describe, expect, it, vi } from 'vitest'
 import { DispatchTrendsTab } from '@/features/dispatch/components/DispatchTrendsTab'
@@ -73,19 +73,28 @@ function createWorkspaceContext(edgeId: string): DispatchWorkspaceContextSnapsho
   }
 }
 
-function createHistoryResponse(edgeId: string, deviceId: string, metric: string): TelemetryHistoryResponse {
+function createHistoryResponse(
+  edgeId: string,
+  deviceId: string,
+  metric: string,
+  nowMs: number = Date.now(),
+): TelemetryHistoryResponse {
+  const bucketStartIso = new Date(nowMs - 30 * 60 * 1_000).toISOString()
+  const bucketEndIso = new Date(nowMs - 25 * 60 * 1_000).toISOString()
+  const pointTimeIso = new Date(nowMs - 27.5 * 60 * 1_000).toISOString()
+
   return {
     edgeId,
     deviceId,
     metric,
-    dateStart: '2026-05-13T08:00:00.000Z',
-    dateEnd: '2026-05-13T09:00:00.000Z',
+    dateStart: new Date(nowMs - 60 * 60 * 1_000).toISOString(),
+    dateEnd: new Date(nowMs).toISOString(),
     maxPoints: 300,
     series: [
       {
-        timeStart: '2026-05-13T08:00:00.000Z',
-        timeEnd: '2026-05-13T08:05:00.000Z',
-        pointTime: '2026-05-13T08:02:30.000Z',
+        timeStart: bucketStartIso,
+        timeEnd: bucketEndIso,
+        pointTime: pointTimeIso,
         min: 10,
         max: 20,
         avg: 15,
@@ -121,9 +130,8 @@ describe('DispatchTrendsTab', () => {
       ],
       commands: [],
     })
-    vi.mocked(getTelemetryHistory).mockResolvedValue(
-      createHistoryResponse('edge-1', 'pump-1', 'temperature'),
-    )
+    const initialHistory = createHistoryResponse('edge-1', 'pump-1', 'temperature')
+    vi.mocked(getTelemetryHistory).mockResolvedValue(initialHistory)
 
     render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
 
@@ -167,8 +175,8 @@ describe('DispatchTrendsTab', () => {
     expect(within(table).getByRole('columnheader', { name: 'Среднее' })).toBeInTheDocument()
     expect(within(table).getByRole('columnheader', { name: 'Последнее' })).toBeInTheDocument()
     expect(within(table).getByRole('columnheader', { name: 'Количество' })).toBeInTheDocument()
-    expect(table.querySelector('time[datetime="2026-05-13T08:00:00.000Z"]')).toBeInTheDocument()
-    expect(table.querySelector('time[datetime="2026-05-13T08:05:00.000Z"]')).toBeInTheDocument()
+    expect(table.querySelector(`time[datetime="${initialHistory.series[0].timeStart}"]`)).toBeInTheDocument()
+    expect(table.querySelector(`time[datetime="${initialHistory.series[0].timeEnd}"]`)).toBeInTheDocument()
     expect(within(table).getByText('10')).toBeInTheDocument()
     expect(within(table).getByText('20')).toBeInTheDocument()
     expect(within(table).getByText('15')).toBeInTheDocument()
@@ -248,9 +256,8 @@ describe('DispatchTrendsTab', () => {
       ],
       commands: [],
     })
-    vi.mocked(getTelemetryHistory).mockResolvedValue(
-      createHistoryResponse('edge-1', 'pump-1', 'temperature'),
-    )
+    const initialHistory = createHistoryResponse('edge-1', 'pump-1', 'temperature')
+    vi.mocked(getTelemetryHistory).mockResolvedValue(initialHistory)
 
     render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
 
@@ -343,9 +350,8 @@ describe('DispatchTrendsTab', () => {
       ],
       commands: [],
     })
-    vi.mocked(getTelemetryHistory).mockResolvedValue(
-      createHistoryResponse('edge-1', 'pump-1', 'temperature'),
-    )
+    const initialHistory = createHistoryResponse('edge-1', 'pump-1', 'temperature')
+    vi.mocked(getTelemetryHistory).mockResolvedValue(initialHistory)
 
     render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
 
@@ -506,9 +512,8 @@ describe('DispatchTrendsTab', () => {
       ],
       commands: [],
     })
-    vi.mocked(getTelemetryHistory).mockResolvedValue(
-      createHistoryResponse('edge-1', 'pump-1', 'temperature'),
-    )
+    const initialHistory = createHistoryResponse('edge-1', 'pump-1', 'temperature')
+    vi.mocked(getTelemetryHistory).mockResolvedValue(initialHistory)
 
     render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
 
@@ -565,5 +570,278 @@ describe('DispatchTrendsTab', () => {
     })
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
     expect(startInput.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  })
+
+  it('excludes overscan points from table and summary, keeps chart mounted on empty window, and cancels superseded background reload via AbortSignal', async () => {
+    const nowMs = Date.now()
+    const overscanPoint = {
+      timeStart: new Date(nowMs - 70 * 60 * 1_000).toISOString(),
+      timeEnd: new Date(nowMs - 65 * 60 * 1_000).toISOString(),
+      pointTime: new Date(nowMs - 67.5 * 60 * 1_000).toISOString(),
+      min: 900,
+      max: 920,
+      avg: 910,
+      last: 915,
+      count: 50,
+    }
+    const visiblePointOne = {
+      timeStart: new Date(nowMs - 40 * 60 * 1_000).toISOString(),
+      timeEnd: new Date(nowMs - 35 * 60 * 1_000).toISOString(),
+      pointTime: new Date(nowMs - 37.5 * 60 * 1_000).toISOString(),
+      min: 10,
+      max: 20,
+      avg: 12,
+      last: 14,
+      count: 1,
+    }
+    const visiblePointTwo = {
+      timeStart: new Date(nowMs - 20 * 60 * 1_000).toISOString(),
+      timeEnd: new Date(nowMs - 15 * 60 * 1_000).toISOString(),
+      pointTime: new Date(nowMs - 17.5 * 60 * 1_000).toISOString(),
+      min: 18,
+      max: 30,
+      avg: 24,
+      last: 28,
+      count: 3,
+    }
+    const reloadTwoPoint = {
+      timeStart: new Date(nowMs - 120 * 60 * 1_000).toISOString(),
+      timeEnd: new Date(nowMs - 115 * 60 * 1_000).toISOString(),
+      pointTime: new Date(nowMs - 117.5 * 60 * 1_000).toISOString(),
+      min: 50,
+      max: 60,
+      avg: 55,
+      last: 58,
+      count: 10,
+    }
+    const deferredReloadOne = createDeferred<TelemetryHistoryResponse>()
+    const deferredReloadTwo = createDeferred<TelemetryHistoryResponse>()
+
+    vi.mocked(getEdgeServerCatalog).mockResolvedValue({
+      edgeServerId: 'edge-1',
+      telemetry: [
+        {
+          deviceId: 'pump-1',
+          metric: 'temperature',
+          valueType: 'number',
+          label: 'Pump temperature',
+        },
+      ],
+      commands: [],
+    })
+    vi.mocked(getTelemetryHistory)
+      .mockResolvedValueOnce({
+        edgeId: 'edge-1',
+        deviceId: 'pump-1',
+        metric: 'temperature',
+        dateStart: new Date(nowMs - 75 * 60 * 1_000).toISOString(),
+        dateEnd: new Date(nowMs).toISOString(),
+        maxPoints: 300,
+        series: [overscanPoint, visiblePointOne, visiblePointTwo],
+      })
+      .mockImplementationOnce(() => deferredReloadOne.promise)
+      .mockImplementationOnce(() => deferredReloadTwo.promise)
+
+    render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
+
+    const metricSelect = await screen.findByRole('combobox', {
+      name: 'Числовая метрика телеметрии',
+    })
+    await userEvent.selectOptions(metricSelect, 'pump-1:temperature')
+    await userEvent.click(screen.getByRole('button', { name: 'Обновить тренды' }))
+
+    expect(await screen.findByTestId('dispatch-trends-chart')).toBeInTheDocument()
+    const summary = screen.getByTestId('dispatch-trends-history-summary')
+    expect(summary).toHaveTextContent('Count: 4')
+    expect(summary).toHaveTextContent('Avg: 21')
+
+    const table = screen.getByTestId('dispatch-trends-table')
+    expect(table.querySelector(`time[datetime="${visiblePointOne.timeStart}"]`)).toBeInTheDocument()
+    expect(table.querySelector(`time[datetime="${visiblePointTwo.timeStart}"]`)).toBeInTheDocument()
+    expect(table.querySelector(`time[datetime="${overscanPoint.timeStart}"]`)).not.toBeInTheDocument()
+    expect(within(table).queryByText('910')).not.toBeInTheDocument()
+    expect(within(table).queryByText('50')).not.toBeInTheDocument()
+
+    const plotArea = screen.getByTestId('dispatch-trends-plot-area')
+    vi.spyOn(plotArea, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 200,
+      right: 400,
+      bottom: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    // Pan left twice (-54m each) to escape the 15m overscan and enter an empty interval
+    fireEvent.pointerDown(plotArea, { button: 0, clientX: 20, clientY: 100 })
+    fireEvent.pointerMove(plotArea, { clientX: 380, clientY: 100 })
+    fireEvent.pointerUp(plotArea, { clientX: 380, clientY: 100 })
+    await act(async () => {
+      await new Promise((resolve) => setTimeout(resolve, 35))
+    })
+
+    fireEvent.pointerDown(plotArea, { button: 0, clientX: 20, clientY: 100 })
+    fireEvent.pointerMove(plotArea, { clientX: 380, clientY: 100 })
+    fireEvent.pointerUp(plotArea, { clientX: 380, clientY: 100 })
+
+    expect(await screen.findByTestId('dispatch-trends-empty-overlay')).toBeInTheDocument()
+    expect(screen.getByTestId('dispatch-trends-chart')).toBeInTheDocument()
+    expect(screen.getByTestId('dispatch-trends-history-summary')).toHaveTextContent('Count: 0')
+    expect(screen.getByTestId('dispatch-trends-history-summary')).toHaveTextContent('Avg: —')
+    expect(within(screen.getByTestId('dispatch-trends-table')).getByTestId('dispatch-trends-table-empty')).toBeInTheDocument()
+    expect(screen.getByTestId('dispatch-trends-table').querySelectorAll('time')).toHaveLength(0)
+
+    await waitFor(() => {
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(2)
+    })
+    expect(screen.getByTestId('dispatch-trends-chart')).toBeInTheDocument()
+    expect(screen.getByTestId('dispatch-trends-reloading-badge')).toBeInTheDocument()
+    const firstReloadSignal = vi.mocked(getTelemetryHistory).mock.calls[1][1]?.signal
+    expect(firstReloadSignal?.aborted).toBe(false)
+
+    await userEvent.click(screen.getByRole('button', { name: '24h' }))
+    await waitFor(() => {
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
+    })
+    expect(firstReloadSignal?.aborted).toBe(true)
+
+    await act(async () => {
+      deferredReloadOne.reject(new DOMException('Aborted', 'AbortError'))
+      await Promise.resolve()
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByTestId('dispatch-trends-chart')).toBeInTheDocument()
+
+    await act(async () => {
+      deferredReloadTwo.resolve({
+        edgeId: 'edge-1',
+        deviceId: 'pump-1',
+        metric: 'temperature',
+        dateStart: new Date(nowMs - 24 * 60 * 60 * 1_000).toISOString(),
+        dateEnd: new Date(nowMs).toISOString(),
+        maxPoints: 300,
+        series: [reloadTwoPoint],
+      })
+    })
+
+    await waitFor(() => {
+      expect(screen.queryByTestId('dispatch-trends-reloading-badge')).not.toBeInTheDocument()
+    })
+    expect(screen.queryByTestId('dispatch-trends-empty-overlay')).not.toBeInTheDocument()
+    expect(screen.getByTestId('dispatch-trends-history-summary')).toHaveTextContent('Count: 10')
+    expect(
+      screen.getByTestId('dispatch-trends-table').querySelector(`time[datetime="${reloadTwoPoint.timeStart}"]`),
+    ).toBeInTheDocument()
+  })
+
+  it('locks manual Y scale bounds from Y slider across X pan and background reload until Reset / Auto', async () => {
+    const nowMs = Date.now()
+    const initialPoint = {
+      timeStart: new Date(nowMs - 25 * 60 * 1_000).toISOString(),
+      timeEnd: new Date(nowMs - 20 * 60 * 1_000).toISOString(),
+      pointTime: new Date(nowMs - 22.5 * 60 * 1_000).toISOString(),
+      min: 10,
+      max: 20,
+      avg: 15,
+      last: 19,
+      count: 10,
+    }
+    const reloadedPoint = {
+      timeStart: new Date(nowMs - 95 * 60 * 1_000).toISOString(),
+      timeEnd: new Date(nowMs - 90 * 60 * 1_000).toISOString(),
+      pointTime: new Date(nowMs - 92.5 * 60 * 1_000).toISOString(),
+      min: 500,
+      max: 600,
+      avg: 550,
+      last: 580,
+      count: 10,
+    }
+
+    vi.mocked(getEdgeServerCatalog).mockResolvedValue({
+      edgeServerId: 'edge-1',
+      telemetry: [
+        {
+          deviceId: 'pump-1',
+          metric: 'temperature',
+          valueType: 'number',
+          label: 'Pump temperature',
+        },
+      ],
+      commands: [],
+    })
+    vi.mocked(getTelemetryHistory)
+      .mockResolvedValueOnce({
+        edgeId: 'edge-1',
+        deviceId: 'pump-1',
+        metric: 'temperature',
+        dateStart: new Date(nowMs - 75 * 60 * 1_000).toISOString(),
+        dateEnd: new Date(nowMs).toISOString(),
+        maxPoints: 300,
+        series: [initialPoint],
+      })
+      .mockResolvedValueOnce({
+        edgeId: 'edge-1',
+        deviceId: 'pump-1',
+        metric: 'temperature',
+        dateStart: new Date(nowMs - 135 * 60 * 1_000).toISOString(),
+        dateEnd: new Date(nowMs - 45 * 60 * 1_000).toISOString(),
+        maxPoints: 300,
+        series: [reloadedPoint],
+      })
+
+    render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
+
+    const metricSelect = await screen.findByRole('combobox', {
+      name: 'Числовая метрика телеметрии',
+    })
+    await userEvent.selectOptions(metricSelect, 'pump-1:temperature')
+    await userEvent.click(screen.getByRole('button', { name: 'Обновить тренды' }))
+
+    const chart = await screen.findByTestId('dispatch-trends-chart')
+    expect(within(chart).getByText('Auto')).toBeInTheDocument()
+
+    const ySlider = within(chart).getByRole('slider', { name: /Y scale/i })
+    fireEvent.change(ySlider, { target: { value: '40' } })
+    expect(within(chart).getByText('Manual')).toBeInTheDocument()
+
+    const yAxis = within(chart).getByTestId('dispatch-trends-y-axis')
+    const lockedYAxisText = yAxis.textContent
+    expect(lockedYAxisText).toBeTruthy()
+
+    const plotArea = within(chart).getByTestId('dispatch-trends-plot-area')
+    vi.spyOn(plotArea, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 200,
+      right: 400,
+      bottom: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    fireEvent.pointerDown(plotArea, { button: 0, clientX: 20, clientY: 100 })
+    fireEvent.pointerMove(plotArea, { clientX: 380, clientY: 100 })
+    fireEvent.pointerUp(plotArea, { clientX: 380, clientY: 100 })
+
+    await waitFor(() => {
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(2)
+    })
+    await waitFor(() => {
+      expect(screen.getByTestId('dispatch-trends-history-summary')).toHaveTextContent('Avg: 550')
+    })
+
+    expect(within(chart).getByText('Manual')).toBeInTheDocument()
+    expect(yAxis.textContent).toBe(lockedYAxisText)
+
+    await userEvent.click(within(chart).getByRole('button', { name: /Reset \/ Auto/i }))
+    expect(within(chart).getByText('Auto')).toBeInTheDocument()
+    expect(yAxis.textContent).not.toBe(lockedYAxisText)
+    expect(yAxis).toHaveTextContent('500')
+    expect(yAxis).toHaveTextContent('600')
   })
 })

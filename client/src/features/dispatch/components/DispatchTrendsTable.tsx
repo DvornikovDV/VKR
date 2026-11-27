@@ -1,14 +1,66 @@
+import { useMemo } from 'react'
 import {
   formatDispatchTrendsNumber,
   formatDispatchTrendsTimestamp,
   type DispatchTrendsProjection,
 } from '@/features/dispatch/model/trends'
+import { sliceSeriesToVisibleWindow } from '@/features/dispatch/model/trendsViewport'
 
 interface DispatchTrendsTableProps {
   projection: DispatchTrendsProjection
+  viewStart?: number
+  viewEnd?: number
 }
 
-export function DispatchTrendsTable({ projection }: DispatchTrendsTableProps) {
+function resolveVisibleWindow(
+  viewStart: number | undefined,
+  viewEnd: number | undefined,
+  dateStart: string,
+  dateEnd: string,
+): { start: number; end: number } | null {
+  if (
+    typeof viewStart === 'number' &&
+    Number.isFinite(viewStart) &&
+    typeof viewEnd === 'number' &&
+    Number.isFinite(viewEnd) &&
+    viewEnd >= viewStart
+  ) {
+    return { start: viewStart, end: viewEnd }
+  }
+
+  const parsedStart = Date.parse(dateStart)
+  const parsedEnd = Date.parse(dateEnd)
+  if (Number.isFinite(parsedStart) && Number.isFinite(parsedEnd) && parsedEnd >= parsedStart) {
+    return { start: parsedStart, end: parsedEnd }
+  }
+
+  return null
+}
+
+export function DispatchTrendsTable({
+  projection,
+  viewStart,
+  viewEnd,
+}: DispatchTrendsTableProps) {
+  const visibleRows = useMemo(() => {
+    const window = resolveVisibleWindow(
+      viewStart,
+      viewEnd,
+      projection.response.dateStart,
+      projection.response.dateEnd,
+    )
+    if (!window) {
+      return projection.tableRows
+    }
+    return sliceSeriesToVisibleWindow(projection.tableRows, window.start, window.end)
+  }, [
+    projection.response.dateEnd,
+    projection.response.dateStart,
+    projection.tableRows,
+    viewEnd,
+    viewStart,
+  ])
+
   return (
     <section
       aria-label="Таблица агрегатов трендов"
@@ -30,35 +82,46 @@ export function DispatchTrendsTable({ projection }: DispatchTrendsTableProps) {
             </tr>
           </thead>
           <tbody>
-            {projection.tableRows.map((row) => (
-              <tr key={`${row.timeStart}:${row.timeEnd}`}>
-                <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top">
-                  <time dateTime={row.timeStart}>
-                    {formatDispatchTrendsTimestamp(row.timeStart)}
-                  </time>
-                </td>
-                <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top">
-                  <time dateTime={row.timeEnd}>
-                    {formatDispatchTrendsTimestamp(row.timeEnd)}
-                  </time>
-                </td>
-                <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 text-right align-top">
-                  {formatDispatchTrendsNumber(row.min)}
-                </td>
-                <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 text-right align-top">
-                  {formatDispatchTrendsNumber(row.max)}
-                </td>
-                <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 text-right align-top">
-                  {formatDispatchTrendsNumber(row.avg)}
-                </td>
-                <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 text-right align-top">
-                  {formatDispatchTrendsNumber(row.last)}
-                </td>
-                <td className="whitespace-nowrap border-b border-[#172033] py-2 text-right align-top">
-                  {row.count}
+            {visibleRows.length === 0 ? (
+              <tr data-testid="dispatch-trends-table-empty">
+                <td
+                  colSpan={7}
+                  className="border-b border-[#172033] py-6 text-center text-xs text-[#94a3b8]"
+                >
+                  Нет данных в видимом интервале. Переместите окно или выберите пресет.
                 </td>
               </tr>
-            ))}
+            ) : (
+              visibleRows.map((row) => (
+                <tr key={`${row.timeStart}:${row.timeEnd}`}>
+                  <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top">
+                    <time dateTime={row.timeStart}>
+                      {formatDispatchTrendsTimestamp(row.timeStart)}
+                    </time>
+                  </td>
+                  <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top">
+                    <time dateTime={row.timeEnd}>
+                      {formatDispatchTrendsTimestamp(row.timeEnd)}
+                    </time>
+                  </td>
+                  <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 text-right align-top">
+                    {formatDispatchTrendsNumber(row.min)}
+                  </td>
+                  <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 text-right align-top">
+                    {formatDispatchTrendsNumber(row.max)}
+                  </td>
+                  <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 text-right align-top">
+                    {formatDispatchTrendsNumber(row.avg)}
+                  </td>
+                  <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 text-right align-top">
+                    {formatDispatchTrendsNumber(row.last)}
+                  </td>
+                  <td className="whitespace-nowrap border-b border-[#172033] py-2 text-right align-top">
+                    {row.count}
+                  </td>
+                </tr>
+              ))
+            )}
           </tbody>
         </table>
       </div>

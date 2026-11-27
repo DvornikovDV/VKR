@@ -185,7 +185,13 @@ export function DispatchTrendsTab({
               onYScaleChange={handleYScaleChange}
             />
           ) : null}
-          {shouldShowTable ? <DispatchTrendsTable projection={displayProjection} /> : null}
+          {shouldShowTable ? (
+            <DispatchTrendsTable
+              projection={displayProjection}
+              viewStart={viewportWindow.viewStart}
+              viewEnd={viewportWindow.viewEnd}
+            />
+          ) : null}
         </div>
       ) : historyState === 'loading' ? (
         <div className="flex min-h-[12rem] flex-1 items-center justify-center gap-2 text-sm text-[#cbd5e1]">

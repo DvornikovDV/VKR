@@ -9,6 +9,7 @@ import {
   dashboardVisualDiagram,
 } from '../fixtures/dashboardVisualLayout'
 import { useAuthStore } from '@/shared/store/useAuthStore'
+import * as diagramsApi from '@/shared/api/diagrams'
 import * as telemetryHistoryApi from '@/shared/api/telemetryHistory'
 import { ackAlarmIncident, listAlarmIncidents } from '@/shared/api/alarmIncidents'
 import { listCommandAudit } from '@/shared/api/commands'
@@ -959,9 +960,33 @@ describe('DispatchWorkspacePage routing', () => {
 
   it('proves Dispatch Trends route uses selected context, helper history loading, same-response render, and stale response rejection', async () => {
     const telemetryHistorySpy = vi.spyOn(telemetryHistoryApi, 'getTelemetryHistory')
+    const getDashboardDiagramByIdSpy = vi.spyOn(diagramsApi, 'getDashboardDiagramById')
     const edgeOneHistory = createDeferred<telemetryHistoryApi.TelemetryHistoryResponse>()
     const edgeTwoHistory = createDeferred<telemetryHistoryApi.TelemetryHistoryResponse>()
     const historyRequests: string[] = []
+    const diagramDocumentRequests: string[] = []
+    const catalogRequestEdgeIds: string[] = []
+    const trendsCatalogsByEdgeId = {
+      'edge-visual-1': dispatchWorkspaceTrendsCatalog,
+      'edge-visual-2': {
+        ...dashboardVisualCatalog,
+        edgeServerId: 'edge-visual-2',
+        telemetry: [
+          {
+            deviceId: 'boiler-2',
+            metric: 'pressure',
+            valueType: 'number' as const,
+            label: 'Backup pressure',
+          },
+          {
+            deviceId: 'pump-2',
+            metric: 'running',
+            valueType: 'boolean' as const,
+            label: 'Backup pump running',
+          },
+        ],
+      },
+    }
 
     setupDispatchWorkspaceRestFixtures({
       dashboard: {
@@ -998,27 +1023,7 @@ describe('DispatchWorkspacePage routing', () => {
         },
       },
       userEdge: {
-        catalogByEdgeId: {
-          'edge-visual-1': dispatchWorkspaceTrendsCatalog,
-          'edge-visual-2': {
-            ...dashboardVisualCatalog,
-            edgeServerId: 'edge-visual-2',
-            telemetry: [
-              {
-                deviceId: 'boiler-2',
-                metric: 'pressure',
-                valueType: 'number',
-                label: 'Backup pressure',
-              },
-              {
-                deviceId: 'pump-2',
-                metric: 'running',
-                valueType: 'boolean',
-                label: 'Backup pump running',
-              },
-            ],
-          },
-        },
+        catalogByEdgeId: trendsCatalogsByEdgeId,
       },
       telemetryHistory: {
         resolve: (request) => {
@@ -1029,6 +1034,27 @@ describe('DispatchWorkspacePage routing', () => {
         },
       },
     })
+    server.use(
+      http.get('/api/diagrams/:id', ({ params }) => {
+        diagramDocumentRequests.push(String(params.id))
+        return HttpResponse.json({
+          status: 'success',
+          data: dashboardVisualDiagram,
+        })
+      }),
+      http.get('/api/edge-servers/:edgeId/catalog', ({ params }) => {
+        const edgeId = String(params.edgeId)
+        catalogRequestEdgeIds.push(edgeId)
+        return HttpResponse.json({
+          status: 'success',
+          data: trendsCatalogsByEdgeId[edgeId as keyof typeof trendsCatalogsByEdgeId] ?? {
+            edgeServerId: edgeId,
+            telemetry: [],
+            commands: [],
+          },
+        })
+      }),
+    )
 
     const route = renderDispatchWorkspaceRoute(
       `/hub/dispatch/trends?diagramId=${dashboardVisualDiagram._id}&edgeId=edge-visual-1`,
@@ -1071,9 +1097,13 @@ describe('DispatchWorkspacePage routing', () => {
           metric: 'temperature',
           maxPoints: 300,
         }),
+        expect.objectContaining({
+          signal: expect.any(AbortSignal),
+        }),
       )
     })
     expect(dispatchWorkspaceRuntimeHarness.startSession).not.toHaveBeenCalled()
+    expect(dispatchWorkspaceRuntimeSocketHarness.getEmittedEvents()).toEqual([])
 
     await user.selectOptions(screen.getByRole('combobox', { name: 'Объект' }), 'edge-visual-2')
     await waitFor(() => {
@@ -1083,16 +1113,54 @@ describe('DispatchWorkspacePage routing', () => {
     await user.selectOptions(edgeTwoMetricSelect, 'boiler-2:pressure')
     await user.click(screen.getByTestId('dispatch-trends-refresh'))
 
+    await waitFor(() => {
+      expect(telemetryHistorySpy).toHaveBeenNthCalledWith(
+        2,
+        expect.objectContaining({
+          edgeId: 'edge-visual-2',
+          deviceId: 'boiler-2',
+          metric: 'pressure',
+          maxPoints: 300,
+        }),
+        expect.objectContaining({
+          signal: expect.any(AbortSignal),
+        }),
+      )
+    })
+
+    const nowMs = Date.now()
+    const overscanEdgeStartIso = new Date(nowMs - 70 * 60 * 1_000).toISOString()
+    const overscanEdgeEndIso = new Date(nowMs - 65 * 60 * 1_000).toISOString()
+    const overscanEdgePointIso = new Date(nowMs - 67.5 * 60 * 1_000).toISOString()
+    const visibleEdgeTwoStartIso = new Date(nowMs - 20 * 60 * 1_000).toISOString()
+    const visibleEdgeTwoEndIso = new Date(nowMs - 15 * 60 * 1_000).toISOString()
+    const visibleEdgeTwoPointIso = new Date(nowMs - 17.5 * 60 * 1_000).toISOString()
+    const staleEdgeOneStartIso = new Date(nowMs - 30 * 60 * 1_000).toISOString()
+    const staleEdgeOneEndIso = new Date(nowMs - 25 * 60 * 1_000).toISOString()
+    const staleEdgeOnePointIso = new Date(nowMs - 27.5 * 60 * 1_000).toISOString()
+
     edgeTwoHistory.resolve(
       createDispatchTelemetryHistoryResponseFixture({
         edgeId: 'edge-visual-2',
         deviceId: 'boiler-2',
         metric: 'pressure',
+        dateStart: new Date(nowMs - 75 * 60 * 1_000).toISOString(),
+        dateEnd: new Date(nowMs).toISOString(),
         series: [
           {
-            timeStart: '2026-05-13T08:10:00.000Z',
-            timeEnd: '2026-05-13T08:15:00.000Z',
-            pointTime: '2026-05-13T08:12:30.000Z',
+            timeStart: overscanEdgeStartIso,
+            timeEnd: overscanEdgeEndIso,
+            pointTime: overscanEdgePointIso,
+            min: 991,
+            max: 999,
+            avg: 995,
+            last: 997,
+            count: 88,
+          },
+          {
+            timeStart: visibleEdgeTwoStartIso,
+            timeEnd: visibleEdgeTwoEndIso,
+            pointTime: visibleEdgeTwoPointIso,
             min: 31,
             max: 42,
             avg: 37,
@@ -1103,25 +1171,41 @@ describe('DispatchWorkspacePage routing', () => {
       }),
     )
 
-    expect(await screen.findByTestId('dispatch-trends-chart')).toHaveAttribute('data-value-mode', 'avg')
+    const chart = await screen.findByTestId('dispatch-trends-chart')
+    expect(chart).toHaveAttribute('data-value-mode', 'avg')
+    expect(within(chart).getByTestId('dispatch-trends-canvas')).toBeInTheDocument()
+    expect(within(chart).getByTestId('dispatch-trends-x-axis')).toBeInTheDocument()
+    expect(within(chart).getByTestId('dispatch-trends-y-axis')).toBeInTheDocument()
+    expect(within(chart).getByRole('slider', { name: /Y scale/i })).toBeInTheDocument()
+    expect(within(chart).getByRole('button', { name: /Reset \/ Auto/i })).toBeInTheDocument()
+    expect(within(chart).getByTestId('dispatch-trends-history-summary')).toHaveTextContent(
+      'Count: 24',
+    )
+    expect(within(chart).getByTestId('dispatch-trends-history-summary')).not.toHaveTextContent('995')
+
     const table = screen.getByTestId('dispatch-trends-table')
-    expect(table.querySelector('time[datetime="2026-05-13T08:10:00.000Z"]')).toBeInTheDocument()
+    expect(table.querySelector(`time[datetime="${visibleEdgeTwoStartIso}"]`)).toBeInTheDocument()
     expect(within(table).getByText('31')).toBeInTheDocument()
     expect(within(table).getByText('42')).toBeInTheDocument()
     expect(within(table).getByText('37')).toBeInTheDocument()
     expect(within(table).getByText('41')).toBeInTheDocument()
     expect(within(table).getByText('24')).toBeInTheDocument()
+    expect(table.querySelector(`time[datetime="${overscanEdgeStartIso}"]`)).not.toBeInTheDocument()
+    expect(within(table).queryByText('995')).not.toBeInTheDocument()
+    expect(within(table).queryByText('88')).not.toBeInTheDocument()
 
     edgeOneHistory.resolve(
       createDispatchTelemetryHistoryResponseFixture({
         edgeId: 'edge-visual-1',
         deviceId: 'boiler-1',
         metric: 'temperature',
+        dateStart: new Date(nowMs - 75 * 60 * 1_000).toISOString(),
+        dateEnd: new Date(nowMs).toISOString(),
         series: [
           {
-            timeStart: '2026-05-13T08:00:00.000Z',
-            timeEnd: '2026-05-13T08:05:00.000Z',
-            pointTime: '2026-05-13T08:02:30.000Z',
+            timeStart: staleEdgeOneStartIso,
+            timeEnd: staleEdgeOneEndIso,
+            pointTime: staleEdgeOnePointIso,
             min: 10,
             max: 20,
             avg: 15,
@@ -1134,15 +1218,27 @@ describe('DispatchWorkspacePage routing', () => {
     await waitFor(() => {
       const activeTable = screen.getByTestId('dispatch-trends-table')
       expect(
-        activeTable.querySelector('time[datetime="2026-05-13T08:10:00.000Z"]'),
+        activeTable.querySelector(`time[datetime="${visibleEdgeTwoStartIso}"]`),
       ).toBeInTheDocument()
+      expect(
+        activeTable.querySelector(`time[datetime="${staleEdgeOneStartIso}"]`),
+      ).not.toBeInTheDocument()
       expect(within(activeTable).queryByText('60')).not.toBeInTheDocument()
     })
     expect(historyRequests).toEqual([
       'edge-visual-1:boiler-1:temperature',
       'edge-visual-2:boiler-2:pressure',
     ])
+    expect(
+      within(screen.getByTestId('dispatch-action-slot')).queryByRole('button', {
+        name: 'Подогнать по экрану',
+      }),
+    ).not.toBeInTheDocument()
     expect(dispatchWorkspaceRuntimeHarness.startSession).not.toHaveBeenCalled()
+    expect(dispatchWorkspaceRuntimeSocketHarness.getEmittedEvents()).toEqual([])
+    expect(getDashboardDiagramByIdSpy).not.toHaveBeenCalled()
+    expect(diagramDocumentRequests).toEqual([])
+    expect(catalogRequestEdgeIds).toEqual(['edge-visual-1', 'edge-visual-2'])
   })
 
   it('proves Dispatch Commands route uses selected Edge audit list, refresh, empty state, stale rejection, and no runtime session', async () => {
