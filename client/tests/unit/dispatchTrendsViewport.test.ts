@@ -5,9 +5,13 @@ import {
 } from '@/features/dispatch/model/trends'
 import {
   computeAutoYBounds,
+  computeRangeSelectionWindow,
   computeVisibleWindowSummary,
+  DISPATCH_TRENDS_LIVE_EDGE_TOLERANCE_MS,
+  isViewportAnchoredToLiveEdge,
   panViewportX,
   panViewportY,
+  resolveFollowLiveIntervalMs,
   resolveViewportYBounds,
   scaleYRangeAroundCenter,
   shouldReloadTrendsWindow,
@@ -394,5 +398,165 @@ describe('dispatch trends interactive viewport math', () => {
         visibleCount: 5,
       }),
     ).toBe(false)
+  })
+
+  it('resolves Follow Live polling cadence across all 5 window-duration tiers and edge spans', () => {
+    const minuteMs = 60 * 1_000
+    const hourMs = 60 * minuteMs
+
+    expect(resolveFollowLiveIntervalMs(DISPATCH_TRENDS_MIN_VIEW_SPAN_MS)).toBe(2_000)
+    expect(resolveFollowLiveIntervalMs(minuteMs)).toBe(2_000)
+    expect(resolveFollowLiveIntervalMs(5 * minuteMs)).toBe(2_000)
+
+    expect(resolveFollowLiveIntervalMs(5 * minuteMs + 1)).toBe(5_000)
+    expect(resolveFollowLiveIntervalMs(15 * minuteMs)).toBe(5_000)
+
+    expect(resolveFollowLiveIntervalMs(15 * minuteMs + 1)).toBe(10_000)
+    expect(resolveFollowLiveIntervalMs(hourMs)).toBe(10_000)
+
+    expect(resolveFollowLiveIntervalMs(hourMs + 1)).toBe(30_000)
+    expect(resolveFollowLiveIntervalMs(6 * hourMs)).toBe(30_000)
+
+    expect(resolveFollowLiveIntervalMs(6 * hourMs + 1)).toBe(60_000)
+    expect(resolveFollowLiveIntervalMs(24 * hourMs)).toBe(60_000)
+    expect(resolveFollowLiveIntervalMs(DISPATCH_TRENDS_RETENTION_MS)).toBe(60_000)
+
+    expect(resolveFollowLiveIntervalMs(Number.NaN)).toBe(60_000)
+    expect(resolveFollowLiveIntervalMs(Number.POSITIVE_INFINITY)).toBe(60_000)
+  })
+
+  it('detects live-edge anchoring using 1_000 ms tolerance and backward viewEnd shifts', () => {
+    expect(DISPATCH_TRENDS_LIVE_EDGE_TOLERANCE_MS).toBe(1_000)
+
+    expect(
+      isViewportAnchoredToLiveEdge({
+        nextWindow: { viewStart: nowMs - 60_000, viewEnd: nowMs },
+        currentWindow: { viewStart: nowMs - 60_000, viewEnd: nowMs },
+        nowMs,
+      }),
+    ).toBe(true)
+
+    expect(
+      isViewportAnchoredToLiveEdge({
+        nextWindow: {
+          viewStart: nowMs - 60_000,
+          viewEnd: nowMs - DISPATCH_TRENDS_LIVE_EDGE_TOLERANCE_MS,
+        },
+        nowMs,
+      }),
+    ).toBe(true)
+
+    // Right-edge zoom stays anchored to live edge
+    expect(
+      isViewportAnchoredToLiveEdge({
+        nextWindow: { viewStart: nowMs - 30_000, viewEnd: nowMs },
+        currentWindow: { viewStart: nowMs - 60_000, viewEnd: nowMs },
+        nowMs,
+      }),
+    ).toBe(true)
+
+    // Small backward pan still within 1_000 ms of nowMs must auto-pause via viewEnd regression
+    expect(
+      isViewportAnchoredToLiveEdge({
+        nextWindow: { viewStart: nowMs - 60_200, viewEnd: nowMs - 200 },
+        currentWindow: { viewStart: nowMs - 60_000, viewEnd: nowMs },
+        nowMs,
+      }),
+    ).toBe(false)
+
+    // Exceeding live-edge tolerance triggers historical auto-pause even without currentWindow regression
+    expect(
+      isViewportAnchoredToLiveEdge({
+        nextWindow: {
+          viewStart: nowMs - 61_001,
+          viewEnd: nowMs - DISPATCH_TRENDS_LIVE_EDGE_TOLERANCE_MS - 1,
+        },
+        currentWindow: {
+          viewStart: nowMs - 121_001,
+          viewEnd: nowMs - DISPATCH_TRENDS_LIVE_EDGE_TOLERANCE_MS - 1,
+        },
+        nowMs,
+      }),
+    ).toBe(false)
+  })
+
+  it('computes Shift + Drag range selection in both directions and clamps to [1s, 7d] and [now - 7d, now]', () => {
+    const hourMs = 60 * 60 * 1_000
+    const viewStart = nowMs - hourMs
+    const viewEnd = nowMs
+
+    const leftToRight = computeRangeSelectionWindow({
+      viewStart,
+      viewEnd,
+      startRatio: 0.25,
+      endRatio: 0.75,
+      nowMs,
+    })
+    expect(leftToRight).toEqual({
+      viewStart: nowMs - 45 * 60 * 1_000,
+      viewEnd: nowMs - 15 * 60 * 1_000,
+    })
+
+    const rightToLeft = computeRangeSelectionWindow({
+      viewStart,
+      viewEnd,
+      startRatio: 0.75,
+      endRatio: 0.25,
+      nowMs,
+    })
+    expect(rightToLeft).toEqual(leftToRight)
+    expect(rightToLeft.viewStart).toBeLessThan(rightToLeft.viewEnd)
+
+    // Minimum [1s] span clamp in center and against live edge
+    const clampedMinCenter = computeRangeSelectionWindow({
+      viewStart: nowMs - 10_000,
+      viewEnd: nowMs,
+      startRatio: 0.5,
+      endRatio: 0.501,
+      nowMs,
+    })
+    expect(clampedMinCenter.viewEnd - clampedMinCenter.viewStart).toBe(
+      DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+    )
+    expect(clampedMinCenter.viewStart).toBeGreaterThanOrEqual(minRetentionMs)
+    expect(clampedMinCenter.viewEnd).toBeLessThanOrEqual(nowMs)
+
+    const clampedMinRightEdge = computeRangeSelectionWindow({
+      viewStart: nowMs - 10_000,
+      viewEnd: nowMs,
+      startRatio: 1,
+      endRatio: 0.999,
+      nowMs,
+    })
+    expect(clampedMinRightEdge).toEqual({
+      viewStart: nowMs - DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+      viewEnd: nowMs,
+    })
+
+    // Out-of-bounds ratios clamp strictly to [now - 7d, now] and <= 7d span
+    const clampedRetention = computeRangeSelectionWindow({
+      viewStart: minRetentionMs,
+      viewEnd: nowMs,
+      startRatio: -0.2,
+      endRatio: 1.3,
+      nowMs,
+    })
+    expect(clampedRetention).toEqual({
+      viewStart: minRetentionMs,
+      viewEnd: nowMs,
+    })
+
+    // Snapshot anchored before retention boundary clamps cleanly into [now - 7d, now]
+    const driftedBeforeRetention = computeRangeSelectionWindow({
+      viewStart: minRetentionMs - 10_000,
+      viewEnd: minRetentionMs - 2_000,
+      startRatio: 0.5,
+      endRatio: 0,
+      nowMs,
+    })
+    expect(driftedBeforeRetention).toEqual({
+      viewStart: minRetentionMs,
+      viewEnd: minRetentionMs + DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+    })
   })
 })

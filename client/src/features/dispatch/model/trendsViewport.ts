@@ -71,6 +71,25 @@ export interface ShouldReloadTrendsWindowParams {
   visibleCount?: number
 }
 
+export interface IsViewportAnchoredToLiveEdgeParams {
+  nextWindow: DispatchTrendsViewportX
+  currentWindow?: DispatchTrendsViewportX | null
+  nowMs: number
+  toleranceMs?: number
+}
+
+export interface ComputeRangeSelectionWindowParams {
+  viewStart: number
+  viewEnd: number
+  startRatio: number
+  endRatio: number
+  nowMs: number
+  minSpanMs?: number
+  maxSpanMs?: number
+}
+
+export const DISPATCH_TRENDS_LIVE_EDGE_TOLERANCE_MS = 1_000
+
 const DEFAULT_FALLBACK_Y_BOUNDS: DispatchTrendsYBounds = { yMin: 0, yMax: 1 }
 const AUTO_Y_PADDING_RATIO = 0.05
 const FLAT_NONZERO_PADDING_RATIO = 0.1
@@ -78,6 +97,13 @@ const MIN_Y_SPAN = 1e-6
 const RELOAD_MIN_VISIBLE_RATIO = 0.4
 const MIN_RELOAD_VISIBLE_POINTS = 2
 const RAW_INTERVAL_MS = 1_000
+const FOLLOW_LIVE_MAX_INTERVAL_MS = 60_000
+const FOLLOW_LIVE_CADENCE_TIERS: readonly { maxSpanMs: number; intervalMs: number }[] = [
+  { maxSpanMs: 5 * 60 * 1_000, intervalMs: 2_000 },
+  { maxSpanMs: 15 * 60 * 1_000, intervalMs: 5_000 },
+  { maxSpanMs: 60 * 60 * 1_000, intervalMs: 10_000 },
+  { maxSpanMs: 6 * 60 * 60 * 1_000, intervalMs: 30_000 },
+]
 
 function isValidYBounds(bounds: DispatchTrendsYBounds | null | undefined): bounds is DispatchTrendsYBounds {
   return (
@@ -480,4 +506,123 @@ export function shouldReloadTrendsWindow({
   )
 
   return countInView < minVisibleThreshold
+}
+
+function clampUnitRatio(ratio: number): number {
+  return Math.min(1, Math.max(0, ratio))
+}
+
+/**
+ * Resolves the sequential Follow Live polling delay from the active viewport span
+ * using the 5-tier cadence table (2s..60s).
+ */
+export function resolveFollowLiveIntervalMs(viewSpanMs: number): number {
+  if (!Number.isFinite(viewSpanMs)) {
+    return FOLLOW_LIVE_MAX_INTERVAL_MS
+  }
+
+  for (const tier of FOLLOW_LIVE_CADENCE_TIERS) {
+    if (viewSpanMs <= tier.maxSpanMs) {
+      return tier.intervalMs
+    }
+  }
+
+  return FOLLOW_LIVE_MAX_INTERVAL_MS
+}
+
+/**
+ * Determines whether a viewport transition remains anchored to the live edge
+ * (no backward viewEnd shift relative to currentWindow and within tolerance of nowMs).
+ */
+export function isViewportAnchoredToLiveEdge({
+  nextWindow,
+  currentWindow,
+  nowMs,
+  toleranceMs = DISPATCH_TRENDS_LIVE_EDGE_TOLERANCE_MS,
+}: IsViewportAnchoredToLiveEdgeParams): boolean {
+  if (
+    !Number.isFinite(nextWindow.viewStart) ||
+    !Number.isFinite(nextWindow.viewEnd) ||
+    nextWindow.viewEnd < nextWindow.viewStart ||
+    !Number.isFinite(nowMs)
+  ) {
+    return false
+  }
+
+  if (
+    currentWindow !== null &&
+    currentWindow !== undefined &&
+    Number.isFinite(currentWindow.viewEnd) &&
+    nextWindow.viewEnd < currentWindow.viewEnd
+  ) {
+    return false
+  }
+
+  const safeTolerance = Number.isFinite(toleranceMs)
+    ? Math.max(0, toleranceMs)
+    : DISPATCH_TRENDS_LIVE_EDGE_TOLERANCE_MS
+
+  return nextWindow.viewEnd >= nowMs - safeTolerance
+}
+
+/**
+ * Converts left-to-right or right-to-left Shift + Drag selection ratios over an
+ * anchored viewport into an ordered time window clamped to [minSpanMs, maxSpanMs]
+ * and [nowMs - maxSpanMs, nowMs].
+ */
+export function computeRangeSelectionWindow({
+  viewStart,
+  viewEnd,
+  startRatio,
+  endRatio,
+  nowMs,
+  minSpanMs = DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+  maxSpanMs = DISPATCH_TRENDS_RETENTION_MS,
+}: ComputeRangeSelectionWindowParams): DispatchTrendsViewportX {
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const safeMaxSpan = Number.isFinite(maxSpanMs) ? Math.max(1, maxSpanMs) : DISPATCH_TRENDS_RETENTION_MS
+  const safeMinSpan = Number.isFinite(minSpanMs)
+    ? Math.min(safeMaxSpan, Math.max(1, minSpanMs))
+    : Math.min(safeMaxSpan, DISPATCH_TRENDS_MIN_VIEW_SPAN_MS)
+  const minAllowed = safeNowMs - safeMaxSpan
+
+  if (
+    !Number.isFinite(viewStart) ||
+    !Number.isFinite(viewEnd) ||
+    !Number.isFinite(startRatio) ||
+    !Number.isFinite(endRatio)
+  ) {
+    return clampDispatchTrendsWindowToRetention(viewStart, viewEnd, safeNowMs, safeMinSpan)
+  }
+
+  const clampedStartRatio = clampUnitRatio(startRatio)
+  const clampedEndRatio = clampUnitRatio(endRatio)
+  const minRatio = Math.min(clampedStartRatio, clampedEndRatio)
+  const maxRatio = Math.max(clampedStartRatio, clampedEndRatio)
+
+  const anchorStart = Math.min(viewStart, viewEnd)
+  const anchorEnd = Math.max(viewStart, viewEnd)
+  const anchorSpan = anchorEnd - anchorStart
+
+  const rawStart = anchorStart + anchorSpan * minRatio
+  const rawEnd = anchorStart + anchorSpan * maxRatio
+
+  const start = Math.min(safeNowMs, Math.max(minAllowed, rawStart))
+  const end = Math.min(safeNowMs, Math.max(minAllowed, rawEnd))
+
+  if (end - start < safeMinSpan) {
+    const center = (start + end) / 2
+    return clampHorizontalWindow(
+      center - safeMinSpan / 2,
+      center + safeMinSpan / 2,
+      safeMinSpan,
+      minAllowed,
+      safeNowMs,
+    )
+  }
+
+  return {
+    viewStart: Math.round(start),
+    viewEnd: Math.round(end),
+  }
 }
