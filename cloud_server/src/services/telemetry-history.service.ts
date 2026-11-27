@@ -4,6 +4,7 @@ import { AppError } from '../api/middlewares/error.middleware';
 import { EdgeServer } from '../models/EdgeServer';
 import { Telemetry } from '../models/Telemetry';
 import {
+    TELEMETRY_HISTORY_CLOCK_SKEW_TOLERANCE_MS,
     TELEMETRY_HISTORY_DEFAULT_MAX_POINTS,
     TELEMETRY_HISTORY_MAX_POINTS,
     TELEMETRY_HISTORY_NUMERIC_ROLLUP_KIND,
@@ -126,8 +127,9 @@ function ensureRetentionWindow(dateStart: Date, dateEnd: Date, nowMs: number): v
         throw new AppError('date_start must be before date_end', 400);
     }
 
-    const retentionStartMs = nowMs - TELEMETRY_HISTORY_RETENTION_MS;
-    if (dateStart.getTime() < retentionStartMs || dateEnd.getTime() > nowMs) {
+    const retentionStartMs = nowMs - TELEMETRY_HISTORY_RETENTION_MS - TELEMETRY_HISTORY_CLOCK_SKEW_TOLERANCE_MS;
+    const retentionEndMs = nowMs + TELEMETRY_HISTORY_CLOCK_SKEW_TOLERANCE_MS;
+    if (dateStart.getTime() < retentionStartMs || dateEnd.getTime() > retentionEndMs) {
         throw new AppError(
             `Telemetry history range must be within the ${TELEMETRY_HISTORY_RETENTION_DAYS}-day telemetry retention window`,
             400,

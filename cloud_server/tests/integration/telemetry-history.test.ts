@@ -327,4 +327,61 @@ describe('telemetry history HTTP route', () => {
         });
         expect(response.body.data).toBeUndefined();
     });
+
+    it('accepts near-boundary clock-skewed ranges (±5s) and rejects 8-day out-of-window ranges with 400', async () => {
+        const edge = await EdgeServer.create({
+            name: 'Telemetry History Clock Skew Edge',
+            trustedUsers: [trustedUserId],
+            createdBy: null,
+        });
+        const edgeId = edge._id.toString();
+        const sampleTimestamp = hoursAgo(1);
+
+        await Telemetry.create({
+            timestamp: sampleTimestamp,
+            metadata: { edgeId, deviceId: 'pump-1', metric: 'temperature' },
+            rollup: numericRollup({ min: 15, max: 25, sum: 40, count: 2, avg: 20, last: 25 }),
+        });
+
+        const nowMs = Date.now();
+        const skewedStart = new Date(nowMs - 7 * 24 * 60 * 60 * 1000 - 5_000);
+        const skewedEnd = new Date(nowMs + 5_000);
+
+        const acceptedResponse = await request(app)
+            .get('/api/telemetry/historic')
+            .set('Authorization', `Bearer ${trustedUserToken}`)
+            .query({
+                edgeId,
+                deviceId: 'pump-1',
+                metric: 'temperature',
+                date_start: skewedStart.toISOString(),
+                date_end: skewedEnd.toISOString(),
+            });
+
+        expect(acceptedResponse.status).toBe(200);
+        expect(acceptedResponse.body.status).toBe('success');
+        expect(acceptedResponse.body.data.series).toHaveLength(1);
+        expect(acceptedResponse.body.data.series[0]).toMatchObject({
+            pointTime: sampleTimestamp.toISOString(),
+            avg: 20,
+            count: 2,
+        });
+
+        const rejectedResponse = await request(app)
+            .get('/api/telemetry/historic')
+            .set('Authorization', `Bearer ${trustedUserToken}`)
+            .query({
+                edgeId,
+                deviceId: 'pump-1',
+                metric: 'temperature',
+                date_start: new Date(nowMs - 8 * 24 * 60 * 60 * 1000).toISOString(),
+                date_end: sampleTimestamp.toISOString(),
+            });
+
+        expect(rejectedResponse.status).toBe(400);
+        expect(rejectedResponse.body).toEqual({
+            status: 'error',
+            message: expect.stringMatching(/retention window/i),
+        });
+    });
 });

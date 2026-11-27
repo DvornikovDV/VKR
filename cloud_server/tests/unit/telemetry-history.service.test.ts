@@ -94,6 +94,57 @@ describe('telemetry history service primitives', () => {
         expect(telemetryAggregateMock).not.toHaveBeenCalled();
     });
 
+    it('accepts symmetric 10_000 ms clock-skew retention bounds and rejects out-of-window or equal timestamps', () => {
+        const sevenDaysMs = 7 * 24 * 60 * 60 * 1_000;
+        const clockSkewMs = 10_000;
+        const nowMs = Date.now();
+        const lowerBoundary = new Date(nowMs - sevenDaysMs - clockSkewMs);
+        const upperBoundary = new Date(nowMs + clockSkewMs);
+
+        const parsedAtBoundaries = parseTelemetryHistoryQuery({
+            edgeId: EDGE_ID.toHexString(),
+            deviceId: 'pump-1',
+            metric: 'temperature',
+            date_start: lowerBoundary.toISOString(),
+            date_end: upperBoundary.toISOString(),
+        });
+
+        expect(parsedAtBoundaries.dateStart).toEqual(lowerBoundary);
+        expect(parsedAtBoundaries.dateEnd).toEqual(upperBoundary);
+
+        expect(() => parseTelemetryHistoryQuery({
+            edgeId: EDGE_ID.toHexString(),
+            deviceId: 'pump-1',
+            metric: 'temperature',
+            date_start: new Date(lowerBoundary.getTime() - 1).toISOString(),
+            date_end: '2026-05-13T11:00:00.000Z',
+        })).toThrow('within the 7-day telemetry retention window');
+
+        expect(() => parseTelemetryHistoryQuery({
+            edgeId: EDGE_ID.toHexString(),
+            deviceId: 'pump-1',
+            metric: 'temperature',
+            date_start: '2026-05-13T11:00:00.000Z',
+            date_end: new Date(upperBoundary.getTime() + 1).toISOString(),
+        })).toThrow('within the 7-day telemetry retention window');
+
+        expect(() => parseTelemetryHistoryQuery({
+            edgeId: EDGE_ID.toHexString(),
+            deviceId: 'pump-1',
+            metric: 'temperature',
+            date_start: new Date(nowMs - 8 * 24 * 60 * 60 * 1_000).toISOString(),
+            date_end: '2026-05-13T11:00:00.000Z',
+        })).toThrow('within the 7-day telemetry retention window');
+
+        expect(() => parseTelemetryHistoryQuery({
+            edgeId: EDGE_ID.toHexString(),
+            deviceId: 'pump-1',
+            metric: 'temperature',
+            date_start: '2026-05-13T12:00:05.000Z',
+            date_end: '2026-05-13T12:00:05.000Z',
+        })).toThrow('date_start must be before date_end');
+    });
+
     it('validates trusted user access from EdgeServer assignments without active socket state', async () => {
         const trustedLookup = edgeLookupResult({ trustedUsers: [USER_ID] });
 
