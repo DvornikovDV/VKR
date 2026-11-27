@@ -132,7 +132,7 @@ export function AppShell({ hubTitle, navItems, showWorkspaceHeader = true }: App
             </aside>
 
             {/* ── Main content area ─────────────────────────────────────────── */}
-            <div className="flex flex-1 flex-col lg:pl-[var(--spacing-sidebar,15rem)]" style={workspaceShellStyle}>
+            <div className="flex min-w-0 flex-1 flex-col lg:pl-[var(--spacing-sidebar,15rem)]" style={workspaceShellStyle}>
                 {/* Top nav bar */}
                 {showWorkspaceHeader && (
                     <header className="sticky top-0 z-20 flex h-14 items-center gap-3 border-b border-[var(--color-surface-border)] bg-[var(--color-surface-100)]/80 px-4 backdrop-blur-sm">
@@ -159,7 +159,7 @@ export function AppShell({ hubTitle, navItems, showWorkspaceHeader = true }: App
                 )}
 
                 {/* Page content */}
-                <main className="flex-1 overflow-auto" style={{ overscrollBehaviorX: 'none' }}>
+                <main className="min-w-0 flex-1 overflow-auto" style={{ overscrollBehaviorX: 'none' }}>
                     <Outlet />
                 </main>
             </div>

@@ -76,7 +76,8 @@ describe('Dispatch Alarm Journal presentation components', () => {
         getDispatchAlarmJournalClosedAt(closedIncident)!,
       ),
     ).toBeInTheDocument()
-    expect(within(closedRow).getByText('Подтверждена')).toBeInTheDocument()
+    expect(closedRow.querySelector('time[datetime="2026-05-09T10:12:00.000Z"]')).toBeInTheDocument()
+    expect(within(closedRow).queryByRole('button', { name: /Подтвердить аварию/i })).not.toBeInTheDocument()
   })
 
   it('renders toolbar state, refresh, and bounded pagination controls in one compact bar', async () => {

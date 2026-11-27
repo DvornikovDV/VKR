@@ -29,7 +29,14 @@ function renderTimestamp(value: string | null, dateTime: string | null) {
     return <span className="text-[#64748b]">-</span>
   }
 
-  return <time dateTime={dateTime ?? undefined}>{value}</time>
+  return (
+    <time
+      dateTime={dateTime ?? undefined}
+      className="inline-block max-w-[6.5rem] whitespace-normal leading-tight"
+    >
+      {value}
+    </time>
+  )
 }
 
 export function DispatchAlarmJournalTable({
@@ -54,7 +61,7 @@ export function DispatchAlarmJournalTable({
     >
       <h3 className="text-sm font-semibold text-white">Журнал аварий</h3>
       <div className="mt-3 min-w-0 overflow-x-auto">
-        <table className="w-full min-w-[82rem] table-auto border-separate border-spacing-0 text-left text-xs text-[#cbd5e1]">
+        <table className="w-full min-w-[54rem] table-auto border-separate border-spacing-0 text-left text-xs text-[#cbd5e1]">
           <thead className="sticky top-0 bg-[#0f172a] text-[#94a3b8]">
             <tr>
               <th className="border-b border-[#1f2a3d] py-2 pr-3 font-medium">Правило</th>
@@ -64,18 +71,15 @@ export function DispatchAlarmJournalTable({
               <th className="border-b border-[#1f2a3d] py-2 pr-3 font-medium">Жизненный цикл</th>
               <th className="border-b border-[#1f2a3d] py-2 pr-3 font-medium">Активирована</th>
               <th className="border-b border-[#1f2a3d] py-2 pr-3 font-medium">Снята</th>
-              <th className="border-b border-[#1f2a3d] py-2 pr-3 font-medium">
-                Подтверждена
-              </th>
               <th className="border-b border-[#1f2a3d] py-2 pr-3 font-medium">Закрыта</th>
-              <th className="border-b border-[#1f2a3d] py-2 font-medium">Подтверждение</th>
+              <th className="border-b border-[#1f2a3d] py-2 font-medium">Подтверждена</th>
             </tr>
           </thead>
           <tbody>
             {rows.length === 0 ? (
               <tr data-testid="dispatch-alarm-journal-empty-row">
                 <td
-                  colSpan={10}
+                  colSpan={9}
                   className="h-32 border-b border-[#172033] px-3 py-6 text-center text-sm text-[#94a3b8]"
                 >
                   {emptyMessage}
@@ -96,16 +100,16 @@ export function DispatchAlarmJournalTable({
                     data-edge-id={incident.edgeId}
                     data-incident-id={incident.incidentId}
                   >
-                    <td className="max-w-[16rem] break-words border-b border-[#172033] py-2 pr-3 align-top">
+                    <td className="max-w-[13rem] break-words border-b border-[#172033] py-2 pr-3 align-top">
                       <div className="font-medium text-white">{row.ruleTitle}</div>
                       <div className="mt-1 font-mono text-[11px] text-[#64748b]">
                         {incident.ruleId}
                       </div>
                     </td>
-                    <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top">
+                    <td className="max-w-[11rem] break-words border-b border-[#172033] py-2 pr-3 align-top">
                       {row.equipmentIdentity}
                     </td>
-                    <td className="max-w-[20rem] break-words border-b border-[#172033] py-2 pr-3 align-top">
+                    <td className="max-w-[15rem] break-words border-b border-[#172033] py-2 pr-3 align-top">
                       {row.conditionSummary}
                     </td>
                     <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top">
@@ -118,25 +122,22 @@ export function DispatchAlarmJournalTable({
                         {getDispatchAlarmJournalSeverityLabel(row.severity)}
                       </span>
                     </td>
-                    <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top">
+                    <td className="max-w-[9.5rem] border-b border-[#172033] py-2 pr-3 align-top">
                       {row.lifecycleLabel}
                     </td>
-                    <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top">
+                    <td className="w-[6.5rem] border-b border-[#172033] py-2 pr-3 align-top">
                       {renderTimestamp(row.timestamps.activatedAt, incident.activatedAt)}
                     </td>
-                    <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top">
+                    <td className="w-[6.5rem] border-b border-[#172033] py-2 pr-3 align-top">
                       {renderTimestamp(row.timestamps.clearedAt, incident.clearedAt)}
-                    </td>
-                    <td className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top">
-                      {renderTimestamp(row.timestamps.acknowledgedAt, incident.acknowledgedAt)}
                     </td>
                     <td
                       data-testid={`dispatch-alarm-journal-closed-at-${incident.incidentId}`}
-                      className="whitespace-nowrap border-b border-[#172033] py-2 pr-3 align-top"
+                      className="w-[6.5rem] border-b border-[#172033] py-2 pr-3 align-top"
                     >
                       {renderTimestamp(row.timestamps.closedAt, null)}
                     </td>
-                    <td className="min-w-[9rem] border-b border-[#172033] py-2 align-top">
+                    <td className="w-[7.5rem] border-b border-[#172033] py-2 align-top">
                       {canAcknowledge ? (
                         <div className="flex min-w-0 flex-col gap-1">
                           <button
@@ -159,10 +160,14 @@ export function DispatchAlarmJournalTable({
                             </span>
                           ) : null}
                         </div>
+                      ) : incident.isAcknowledged ? (
+                        row.timestamps.acknowledgedAt ? (
+                          renderTimestamp(row.timestamps.acknowledgedAt, incident.acknowledgedAt)
+                        ) : (
+                          <span className="text-[#94a3b8]">Подтверждена</span>
+                        )
                       ) : (
-                        <span className="text-[#94a3b8]">
-                          {incident.isAcknowledged ? 'Подтверждена' : '-'}
-                        </span>
+                        <span className="text-[#64748b]">-</span>
                       )}
                     </td>
                   </tr>

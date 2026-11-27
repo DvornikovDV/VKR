@@ -1736,7 +1736,7 @@ describe('DispatchWorkspacePage routing', () => {
     expect(staleAckButton).not.toBeDisabled()
     expect(within(confirmedRow).getByText('Активна, не подтверждена')).toBeInTheDocument()
     expect(within(confirmedRow).queryByText('Активна, подтверждена')).not.toBeInTheDocument()
-    expect(within(confirmedRow).queryByText('Подтверждена')).not.toBeInTheDocument()
+    expect(confirmedRow.querySelector('time[datetime="2026-05-09T10:06:00.000Z"]')).not.toBeInTheDocument()
 
     confirmedAck.resolve(
       createDispatchActiveAcknowledgedAlarmIncidentProjectionFixture({
@@ -1752,7 +1752,10 @@ describe('DispatchWorkspacePage routing', () => {
     )
     await waitFor(() => {
       expect(within(confirmedRow).getByText('Активна, подтверждена')).toBeInTheDocument()
-      expect(within(confirmedRow).getByText('Подтверждена')).toBeInTheDocument()
+      expect(confirmedRow.querySelector('time[datetime="2026-05-09T10:06:00.000Z"]')).toBeInTheDocument()
+      expect(
+        within(confirmedRow).queryByRole('button', { name: 'Подтвердить аварию Confirmed ACK alarm' }),
+      ).not.toBeInTheDocument()
     })
 
     await user.click(staleAckButton)
@@ -1797,7 +1800,7 @@ describe('DispatchWorkspacePage routing', () => {
       )
       expect(within(currentEdgeRow).getByText('Активна, не подтверждена')).toBeInTheDocument()
       expect(within(currentEdgeRow).queryByText('Активна, подтверждена')).not.toBeInTheDocument()
-      expect(within(currentEdgeRow).queryByText('Подтверждена')).not.toBeInTheDocument()
+      expect(currentEdgeRow.querySelector('time[datetime="2026-05-09T10:07:00.000Z"]')).not.toBeInTheDocument()
     })
     expect(dispatchWorkspaceRuntimeHarness.startSession).not.toHaveBeenCalled()
   })

@@ -411,7 +411,7 @@ export function DispatchAlarmJournalTab({
       aria-label="Dispatch alarm journal"
       data-testid="dispatch-alarm-journal-tab"
       data-edge-id={selectedEdgeId ?? ''}
-      className={className ?? 'flex min-h-0 flex-1 flex-col bg-[#08111f]'}
+      className={className ?? 'flex min-h-0 min-w-0 flex-1 flex-col bg-[#08111f]'}
     >
       <DispatchAlarmJournalToolbar
         state={stateFilter}
@@ -453,7 +453,7 @@ export function DispatchAlarmJournalTab({
         </div>
       ) : journalResponse ? (
         <>
-          <div className="min-h-0 flex-1 overflow-auto p-3">
+          <div className="min-h-0 min-w-0 flex-1 overflow-auto p-3">
             <DispatchAlarmJournalTable
               incidents={incidents}
               ackPendingIncidentIds={ackPendingIncidentIds}
