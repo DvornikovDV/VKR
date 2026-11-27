@@ -375,4 +375,195 @@ describe('DispatchTrendsTab', () => {
     expect(await screen.findByRole('alert')).toBeInTheDocument()
     expect(getTelemetryHistory).toHaveBeenCalledTimes(2)
   })
+
+  it('restores idle state on initial AbortError without surfacing an alert', async () => {
+    vi.mocked(getEdgeServerCatalog).mockResolvedValue({
+      edgeServerId: 'edge-1',
+      telemetry: [
+        {
+          deviceId: 'pump-1',
+          metric: 'temperature',
+          valueType: 'number',
+          label: 'Pump temperature',
+        },
+      ],
+      commands: [],
+    })
+    vi.mocked(getTelemetryHistory).mockRejectedValueOnce(new DOMException('Aborted', 'AbortError'))
+
+    render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
+
+    const metricSelect = await screen.findByRole('combobox', {
+      name: 'Числовая метрика телеметрии',
+    })
+    await userEvent.selectOptions(metricSelect, 'pump-1:temperature')
+    await userEvent.click(screen.getByRole('button', { name: 'Обновить тренды' }))
+
+    await waitFor(() => {
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(1)
+    })
+    expect(
+      await screen.findByText(
+        'Выберите числовую метрику и обновите тренды, чтобы загрузить историю телеметрии.',
+      ),
+    ).toBeInTheDocument()
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Обновить тренды' })).toBeEnabled()
+  })
+
+  it('cancels pending debounce and aborts stale in-flight reload when maxPoints reverts to loaded value', async () => {
+    const deferredReload = createDeferred<TelemetryHistoryResponse>()
+    const nowMs = Date.now()
+    const recentStartIso = new Date(nowMs - 15 * 60 * 1_000).toISOString()
+    const recentMidIso = new Date(nowMs - 12 * 60 * 1_000).toISOString()
+    const recentEndIso = new Date(nowMs - 10 * 60 * 1_000).toISOString()
+
+    vi.mocked(getEdgeServerCatalog).mockResolvedValue({
+      edgeServerId: 'edge-1',
+      telemetry: [
+        {
+          deviceId: 'pump-1',
+          metric: 'temperature',
+          valueType: 'number',
+          label: 'Pump temperature',
+        },
+      ],
+      commands: [],
+    })
+    vi.mocked(getTelemetryHistory)
+      .mockResolvedValueOnce({
+        edgeId: 'edge-1',
+        deviceId: 'pump-1',
+        metric: 'temperature',
+        dateStart: new Date(nowMs - 60 * 60 * 1_000).toISOString(),
+        dateEnd: new Date(nowMs).toISOString(),
+        maxPoints: 300,
+        series: [
+          {
+            timeStart: recentStartIso,
+            timeEnd: recentEndIso,
+            pointTime: recentMidIso,
+            min: 10,
+            max: 20,
+            avg: 15,
+            last: 19,
+            count: 60,
+          },
+        ],
+      })
+      .mockImplementationOnce(() => deferredReload.promise)
+
+    render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
+
+    const metricSelect = await screen.findByRole('combobox', {
+      name: 'Числовая метрика телеметрии',
+    })
+    await userEvent.selectOptions(metricSelect, 'pump-1:temperature')
+    await userEvent.click(screen.getByRole('button', { name: 'Обновить тренды' }))
+    expect(await screen.findByTestId('dispatch-trends-chart')).toBeInTheDocument()
+    expect(screen.queryByTestId('dispatch-trends-empty-overlay')).not.toBeInTheDocument()
+
+    const maxPointsInput = screen.getByRole('spinbutton', { name: 'Максимум точек' })
+    fireEvent.change(maxPointsInput, { target: { value: '500' } })
+    fireEvent.change(maxPointsInput, { target: { value: '300' } })
+
+    await new Promise((resolve) => setTimeout(resolve, 250))
+    expect(getTelemetryHistory).toHaveBeenCalledTimes(1)
+
+    fireEvent.change(maxPointsInput, { target: { value: '500' } })
+    await waitFor(() => {
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(2)
+    })
+
+    const inFlightSignal = vi.mocked(getTelemetryHistory).mock.calls[1][1]?.signal
+    expect(inFlightSignal?.aborted).toBe(false)
+    expect(screen.getByTestId('dispatch-trends-reloading-badge')).toBeInTheDocument()
+
+    fireEvent.change(maxPointsInput, { target: { value: '300' } })
+    expect(inFlightSignal?.aborted).toBe(true)
+    expect(screen.queryByTestId('dispatch-trends-reloading-badge')).not.toBeInTheDocument()
+
+    deferredReload.resolve({
+      ...createHistoryResponse('edge-1', 'pump-1', 'temperature'),
+      maxPoints: 500,
+      series: [],
+    })
+    await Promise.resolve()
+    expect(screen.queryByTestId('dispatch-trends-empty-overlay')).not.toBeInTheDocument()
+    expect(screen.getByTestId('dispatch-trends-history-summary')).toHaveTextContent('Count: 60')
+  })
+
+  it('normalizes HH:mm range commits without duplicate blur fetch and resets stale draft on preset click', async () => {
+    vi.mocked(getEdgeServerCatalog).mockResolvedValue({
+      edgeServerId: 'edge-1',
+      telemetry: [
+        {
+          deviceId: 'pump-1',
+          metric: 'temperature',
+          valueType: 'number',
+          label: 'Pump temperature',
+        },
+      ],
+      commands: [],
+    })
+    vi.mocked(getTelemetryHistory).mockResolvedValue(
+      createHistoryResponse('edge-1', 'pump-1', 'temperature'),
+    )
+
+    render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
+
+    const metricSelect = await screen.findByRole('combobox', {
+      name: 'Числовая метрика телеметрии',
+    })
+    await userEvent.selectOptions(metricSelect, 'pump-1:temperature')
+    await userEvent.click(screen.getByRole('button', { name: 'Обновить тренды' }))
+    expect(await screen.findByTestId('dispatch-trends-chart')).toBeInTheDocument()
+
+    const startInput = screen.getByRole('textbox', { name: 'Дата начала' }) as HTMLInputElement
+    const endInput = screen.getByRole('textbox', { name: 'Дата окончания' }) as HTMLInputElement
+    const minuteNowMs = Math.floor(Date.now() / 60_000) * 60_000
+    const fullStart = formatDispatchTrendsLocalInput(minuteNowMs - 2 * 60 * 60 * 1_000)
+    const fullEnd = formatDispatchTrendsLocalInput(minuteNowMs - 60 * 60 * 1_000)
+
+    await userEvent.clear(startInput)
+    await userEvent.type(startInput, fullStart)
+    await userEvent.clear(endInput)
+    await userEvent.type(endInput, `${fullEnd}{Enter}`)
+    await waitFor(() => {
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(2)
+    })
+
+    await userEvent.clear(startInput)
+    await userEvent.type(startInput, `${fullStart.slice(0, 16)}{Enter}`)
+    await waitFor(() => {
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
+    })
+    expect(startInput.value).toBe(fullStart)
+
+    fireEvent.blur(startInput)
+    await new Promise((resolve) => setTimeout(resolve, 30))
+    expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
+
+    await userEvent.clear(startInput)
+    await userEvent.type(startInput, formatDispatchTrendsLocalInput(minuteNowMs - 4 * 60 * 60 * 1_000))
+    await userEvent.click(screen.getByRole('button', { name: '6h' }))
+    await waitFor(() => {
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
+    })
+
+    await userEvent.click(screen.getByRole('button', { name: '1h' }))
+    await waitFor(() => {
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(5)
+    })
+    await userEvent.clear(startInput)
+    await userEvent.type(startInput, 'not-a-valid-date{Enter}')
+    expect(await screen.findByRole('alert')).toBeInTheDocument()
+
+    await userEvent.click(screen.getByRole('button', { name: '1h' }))
+    await waitFor(() => {
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(6)
+    })
+    expect(screen.queryByRole('alert')).not.toBeInTheDocument()
+    expect(startInput.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+  })
 })

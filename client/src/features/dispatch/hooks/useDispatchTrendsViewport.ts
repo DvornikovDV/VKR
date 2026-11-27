@@ -209,6 +209,7 @@ export function useDispatchTrendsViewport({
   const mountedRef = useRef(true)
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
+  const inFlightMaxPointsRef = useRef<number | null>(null)
   const historyRequestIdRef = useRef(0)
   const activeGuardRef = useRef<DispatchTrendsRequestGuard | null>(null)
   const loadedBufferRef = useRef<LoadedHistoryBuffer | null>(null)
@@ -216,10 +217,17 @@ export function useDispatchTrendsViewport({
   const hasLoadedSeriesRef = useRef(false)
   const filterRef = useRef(filter)
   const viewportWindowRef = useRef(viewportWindow)
+  const rangeInputErrorRef = useRef(rangeInputError)
 
   projectionRef.current = projection
   filterRef.current = filter
   viewportWindowRef.current = viewportWindow
+  rangeInputErrorRef.current = rangeInputError
+
+  const updateRangeInputError = useCallback((nextError: string | null) => {
+    rangeInputErrorRef.current = nextError
+    setRangeInputError(nextError)
+  }, [])
 
   const seriesContextKey = toSeriesContextKey(edgeId, filter.deviceId, filter.metric)
   const activeSeriesKeyRef = useRef<string | null>(seriesContextKey)
@@ -234,6 +242,7 @@ export function useDispatchTrendsViewport({
       abortControllerRef.current.abort()
       abortControllerRef.current = null
     }
+    inFlightMaxPointsRef.current = null
   }, [])
 
   const resetSeriesSession = useCallback(() => {
@@ -246,10 +255,10 @@ export function useDispatchTrendsViewport({
     setHistoryState('idle')
     setIsReloading(false)
     setHistoryError(null)
-    setRangeInputError(null)
+    updateRangeInputError(null)
     setYScaleMode('auto')
     setManualYBounds(null)
-  }, [cancelPendingOperations])
+  }, [cancelPendingOperations, updateRangeInputError])
 
   useEffect(() => {
     mountedRef.current = true
@@ -342,6 +351,7 @@ export function useDispatchTrendsViewport({
       cancelPendingOperations()
       const controller = new AbortController()
       abortControllerRef.current = controller
+      inFlightMaxPointsRef.current = descriptor.maxPoints
 
       const requestId = ++historyRequestIdRef.current
       const requestGuard = createDispatchTrendsRequestGuard(requestId, descriptor)
@@ -378,6 +388,7 @@ export function useDispatchTrendsViewport({
 
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null
+          inFlightMaxPointsRef.current = null
         }
 
         const nextProjection = projectDispatchTrendsHistoryResponse(
@@ -403,10 +414,15 @@ export function useDispatchTrendsViewport({
 
         if (abortControllerRef.current === controller) {
           abortControllerRef.current = null
+          inFlightMaxPointsRef.current = null
         }
 
         if (isAbortError(error) || controller.signal.aborted) {
           setIsReloading(false)
+          if (projectionRef.current === null) {
+            hasLoadedSeriesRef.current = false
+            setHistoryState('idle')
+          }
           return
         }
 
@@ -434,6 +450,85 @@ export function useDispatchTrendsViewport({
     [executeFetch],
   )
 
+  const syncBackgroundReload = useCallback(
+    (
+      targetWindow: DispatchTrendsViewportWindow,
+      targetFilter: DispatchTrendsFilter,
+      hasRangeError: boolean,
+    ) => {
+      const dateStart = parseIsoTime(targetFilter.dateStart)
+      const dateEnd = parseIsoTime(targetFilter.dateEnd)
+      const hasValidRange =
+        !hasRangeError && dateStart !== null && dateEnd !== null && dateStart < dateEnd
+
+      if (
+        !canQueryContext ||
+        !targetFilter.deviceId ||
+        !targetFilter.metric ||
+        !hasValidRange ||
+        !isValidMaxPoints(targetFilter.maxPoints) ||
+        (projectionRef.current === null && !hasLoadedSeriesRef.current)
+      ) {
+        if (debounceTimerRef.current !== null) {
+          clearTimeout(debounceTimerRef.current)
+          debounceTimerRef.current = null
+        }
+        if (
+          !isValidMaxPoints(targetFilter.maxPoints) &&
+          abortControllerRef.current &&
+          inFlightMaxPointsRef.current !== null &&
+          loadedBufferRef.current !== null &&
+          inFlightMaxPointsRef.current !== loadedBufferRef.current.maxPoints
+        ) {
+          cancelPendingOperations()
+          historyRequestIdRef.current += 1
+          activeGuardRef.current = null
+          setIsReloading(false)
+        }
+        return
+      }
+
+      const loadedSeries = projectionRef.current?.response.series ?? []
+      const visibleCount = sliceSeriesToVisibleWindow(
+        loadedSeries,
+        targetWindow.viewStart,
+        targetWindow.viewEnd,
+      ).length
+      const needsReload = shouldReloadTrendsWindow({
+        viewStart: targetWindow.viewStart,
+        viewEnd: targetWindow.viewEnd,
+        loadedStart: loadedBufferRef.current?.start ?? null,
+        loadedEnd: loadedBufferRef.current?.end ?? null,
+        loadedMaxPoints: loadedBufferRef.current?.maxPoints ?? null,
+        activeMaxPoints: targetFilter.maxPoints,
+        loadedSeries,
+        visibleCount,
+      })
+
+      if (needsReload) {
+        scheduleBackgroundReload(targetWindow, targetFilter.maxPoints)
+        return
+      }
+
+      if (debounceTimerRef.current !== null) {
+        clearTimeout(debounceTimerRef.current)
+        debounceTimerRef.current = null
+      }
+
+      if (
+        abortControllerRef.current &&
+        inFlightMaxPointsRef.current !== null &&
+        inFlightMaxPointsRef.current !== targetFilter.maxPoints
+      ) {
+        cancelPendingOperations()
+        historyRequestIdRef.current += 1
+        activeGuardRef.current = null
+        setIsReloading(false)
+      }
+    },
+    [canQueryContext, cancelPendingOperations, scheduleBackgroundReload],
+  )
+
   const handleFilterChange = useCallback(
     (patch: Partial<DispatchTrendsFilter>) => {
       const current = filterRef.current
@@ -455,26 +550,14 @@ export function useDispatchTrendsViewport({
       }
 
       if (patch.maxPoints !== undefined) {
-        if (!isValidMaxPoints(patch.maxPoints)) {
-          if (debounceTimerRef.current !== null) {
-            clearTimeout(debounceTimerRef.current)
-            debounceTimerRef.current = null
-          }
-          return
-        }
-
-        if (
-          canQueryContext &&
-          nextFilter.deviceId &&
-          nextFilter.metric &&
-          (projectionRef.current !== null || hasLoadedSeriesRef.current) &&
-          patch.maxPoints !== loadedBufferRef.current?.maxPoints
-        ) {
-          scheduleBackgroundReload(viewportWindowRef.current, patch.maxPoints)
-        }
+        syncBackgroundReload(
+          viewportWindowRef.current,
+          nextFilter,
+          rangeInputErrorRef.current !== null,
+        )
       }
     },
-    [canQueryContext, edgeId, resetSeriesSession, scheduleBackgroundReload],
+    [edgeId, resetSeriesSession, syncBackgroundReload],
   )
 
   const handleSelectPreset = useCallback(
@@ -494,7 +577,7 @@ export function useDispatchTrendsViewport({
 
       filterRef.current = nextFilter
       viewportWindowRef.current = nextWindow
-      setRangeInputError(null)
+      updateRangeInputError(null)
       setActivePreset(preset)
       setFilter(nextFilter)
       setViewportWindow(nextWindow)
@@ -508,7 +591,7 @@ export function useDispatchTrendsViewport({
         void executeFetch(nextWindow, nextFilter.maxPoints, nextFilter, nowMs)
       }
     },
-    [canQueryContext, edgeId, executeFetch],
+    [canQueryContext, edgeId, executeFetch, updateRangeInputError],
   )
 
   const handleCommitRange = useCallback(
@@ -517,12 +600,12 @@ export function useDispatchTrendsViewport({
       const endMs = parseDispatchTrendsLocalInput(endText)
 
       if (startMs === null || endMs === null) {
-        setRangeInputError('Введите даты в формате YYYY-MM-DD HH:mm[:ss].')
+        updateRangeInputError('Введите даты в формате YYYY-MM-DD HH:mm[:ss].')
         return false
       }
 
       if (startMs >= endMs) {
-        setRangeInputError('Дата начала должна быть раньше даты окончания.')
+        updateRangeInputError('Дата начала должна быть раньше даты окончания.')
         return false
       }
 
@@ -537,7 +620,7 @@ export function useDispatchTrendsViewport({
 
       filterRef.current = nextFilter
       viewportWindowRef.current = clamped
-      setRangeInputError(null)
+      updateRangeInputError(null)
       setActivePreset(null)
       setFilter(nextFilter)
       setViewportWindow(clamped)
@@ -553,12 +636,12 @@ export function useDispatchTrendsViewport({
 
       return true
     },
-    [canQueryContext, edgeId, executeFetch],
+    [canQueryContext, edgeId, executeFetch, updateRangeInputError],
   )
 
   const handleClearRangeError = useCallback(() => {
-    setRangeInputError(null)
-  }, [])
+    updateRangeInputError(null)
+  }, [updateRangeInputError])
 
   const handleViewportXChange = useCallback(
     (nextWindow: DispatchTrendsViewportWindow) => {
@@ -571,46 +654,14 @@ export function useDispatchTrendsViewport({
 
       filterRef.current = nextFilter
       viewportWindowRef.current = nextWindow
-      setRangeInputError(null)
+      updateRangeInputError(null)
       setActivePreset(null)
       setFilter(nextFilter)
       setViewportWindow(nextWindow)
 
-      if (
-        !canQueryContext ||
-        !nextFilter.deviceId ||
-        !nextFilter.metric ||
-        !isValidMaxPoints(nextFilter.maxPoints) ||
-        (projectionRef.current === null && !hasLoadedSeriesRef.current)
-      ) {
-        return
-      }
-
-      const loadedSeries = projectionRef.current?.response.series ?? []
-      const visibleCount = sliceSeriesToVisibleWindow(
-        loadedSeries,
-        nextWindow.viewStart,
-        nextWindow.viewEnd,
-      ).length
-      const needsReload = shouldReloadTrendsWindow({
-        viewStart: nextWindow.viewStart,
-        viewEnd: nextWindow.viewEnd,
-        loadedStart: loadedBufferRef.current?.start ?? null,
-        loadedEnd: loadedBufferRef.current?.end ?? null,
-        loadedMaxPoints: loadedBufferRef.current?.maxPoints ?? null,
-        activeMaxPoints: nextFilter.maxPoints,
-        loadedSeries,
-        visibleCount,
-      })
-
-      if (needsReload) {
-        scheduleBackgroundReload(nextWindow, nextFilter.maxPoints)
-      } else if (debounceTimerRef.current !== null) {
-        clearTimeout(debounceTimerRef.current)
-        debounceTimerRef.current = null
-      }
+      syncBackgroundReload(nextWindow, nextFilter, false)
     },
-    [canQueryContext, edgeId, scheduleBackgroundReload],
+    [edgeId, syncBackgroundReload, updateRangeInputError],
   )
 
   const handleYScaleChange = useCallback(

@@ -66,20 +66,33 @@ export function DispatchTrendsControls({
   )
   const [startDraft, setStartDraft] = useState(committedStartText)
   const [endDraft, setEndDraft] = useState(committedEndText)
+  const [draftSyncVersion, setDraftSyncVersion] = useState(0)
   const startInputRef = useRef<HTMLInputElement | null>(null)
   const endInputRef = useRef<HTMLInputElement | null>(null)
+  const presetsGroupRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
     setStartDraft(committedStartText)
-  }, [committedStartText])
+  }, [committedStartText, filter.edgeId, draftSyncVersion])
 
   useEffect(() => {
     setEndDraft(committedEndText)
-  }, [committedEndText])
+  }, [committedEndText, filter.edgeId, draftSyncVersion])
 
   const isRangeDraftDirty =
     startDraft.trim() !== committedStartText || endDraft.trim() !== committedEndText
   const refreshDisabled = Boolean(validationMessage) || isCatalogLoading || isHistoryLoading
+
+  function commitRangeDraft() {
+    if (onCommitRange(startDraft, endDraft)) {
+      setDraftSyncVersion((version) => version + 1)
+    }
+  }
+
+  function handlePresetSelect(preset: DispatchTrendsPreset) {
+    onSelectPreset(preset)
+    setDraftSyncVersion((version) => version + 1)
+  }
 
   function handleMetricChange(value: string) {
     const selected = metricOptions.find((option) => option.id === value)
@@ -102,18 +115,22 @@ export function DispatchTrendsControls({
       return
     }
     event.preventDefault()
-    onCommitRange(startDraft, endDraft)
+    commitRangeDraft()
   }
 
   function handleRangeBlur(event: FocusEvent<HTMLInputElement>) {
     const nextTarget = event.relatedTarget
-    if (nextTarget === startInputRef.current || nextTarget === endInputRef.current) {
+    if (
+      nextTarget === startInputRef.current ||
+      nextTarget === endInputRef.current ||
+      (nextTarget instanceof Node && presetsGroupRef.current?.contains(nextTarget))
+    ) {
       return
     }
     if (!isRangeDraftDirty) {
       return
     }
-    onCommitRange(startDraft, endDraft)
+    commitRangeDraft()
   }
 
   return (
@@ -123,7 +140,7 @@ export function DispatchTrendsControls({
       onSubmit={(event) => {
         event.preventDefault()
         if (isRangeDraftDirty) {
-          onCommitRange(startDraft, endDraft)
+          commitRangeDraft()
           return
         }
         onRefresh()
@@ -266,6 +283,7 @@ export function DispatchTrendsControls({
       </div>
 
       <div
+        ref={presetsGroupRef}
         role="group"
         aria-label="Быстрые интервалы"
         className="flex flex-wrap items-center gap-1.5 md:col-span-2 lg:col-span-4 xl:col-span-6"
@@ -281,7 +299,7 @@ export function DispatchTrendsControls({
               type="button"
               data-testid={`dispatch-trends-preset-${preset}`}
               aria-pressed={isSelected}
-              onClick={() => onSelectPreset(preset)}
+              onClick={() => handlePresetSelect(preset)}
               className={`rounded border px-2 py-0.5 text-xs font-semibold transition ${
                 isSelected
                   ? 'border-[#38bdf8] bg-[#164e63] text-white'
