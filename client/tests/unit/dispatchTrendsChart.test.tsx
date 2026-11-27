@@ -1,0 +1,375 @@
+import { createRef } from 'react'
+import { act, fireEvent, render, renderHook, screen, within } from '@testing-library/react'
+import { afterEach, describe, expect, it, vi } from 'vitest'
+import { DispatchTrendsChart } from '@/features/dispatch/components/DispatchTrendsChart'
+import { useTrendsCanvasGestures } from '@/features/dispatch/hooks/useTrendsCanvasGestures'
+import type { DispatchTrendsProjection } from '@/features/dispatch/model/trends'
+import {
+  renderTrendsCanvas,
+  syncTrendsCanvasBackingSize,
+} from '@/features/dispatch/model/trendsCanvasRenderer'
+import {
+  computeAdaptiveXTicks,
+  computeNiceYTicks,
+} from '@/features/dispatch/model/trendsScales'
+import type { TelemetryHistoryPoint } from '@/shared/api/telemetryHistory'
+
+function makePoint(
+  timestampMs: number,
+  values: Partial<Pick<TelemetryHistoryPoint, 'min' | 'max' | 'avg' | 'last' | 'count'>> = {},
+): TelemetryHistoryPoint {
+  const avg = values.avg ?? 20
+  return {
+    timeStart: new Date(timestampMs - 500).toISOString(),
+    timeEnd: new Date(timestampMs + 500).toISOString(),
+    pointTime: new Date(timestampMs).toISOString(),
+    min: values.min ?? avg - 2,
+    max: values.max ?? avg + 2,
+    avg,
+    last: values.last ?? avg + 1,
+    count: values.count ?? 10,
+  }
+}
+
+function createMock2dContext() {
+  const operations: string[] = []
+  const ctx = {
+    save: vi.fn(() => operations.push('save')),
+    restore: vi.fn(() => operations.push('restore')),
+    setTransform: vi.fn(),
+    clearRect: vi.fn(),
+    beginPath: vi.fn(() => operations.push('beginPath')),
+    closePath: vi.fn(() => operations.push('closePath')),
+    rect: vi.fn(),
+    clip: vi.fn(),
+    moveTo: vi.fn((x: number, y: number) =>
+      operations.push(`moveTo:${Math.round(x)},${Math.round(y)}`),
+    ),
+    lineTo: vi.fn((x: number, y: number) =>
+      operations.push(`lineTo:${Math.round(x)},${Math.round(y)}`),
+    ),
+    stroke: vi.fn(() => operations.push(`stroke:${ctx.strokeStyle}`)),
+    fill: vi.fn(() => operations.push(`fill:${ctx.fillStyle}`)),
+    arc: vi.fn(() => operations.push('arc')),
+    setLineDash: vi.fn(),
+    fillRect: vi.fn(),
+    strokeStyle: '',
+    fillStyle: '',
+    lineWidth: 1,
+    lineJoin: 'miter',
+    lineCap: 'butt',
+  }
+
+  return {
+    ctx: ctx as unknown as CanvasRenderingContext2D,
+    mock: ctx,
+    operations,
+  }
+}
+
+describe('trendsCanvasRenderer, useTrendsCanvasGestures, and DispatchTrendsChart', () => {
+  const baseMs = Date.parse('2026-05-13T10:00:00.000Z')
+
+  afterEach(() => {
+    vi.restoreAllMocks()
+    vi.unstubAllGlobals()
+  })
+
+  it('draws min-max envelope only in avg/last modes, breaks lines across >2.5x gaps, and guards HiDPI sizing', () => {
+    const canvas = document.createElement('canvas')
+    expect(syncTrendsCanvasBackingSize(canvas, 400, 200, 2)).toBe(true)
+    expect(canvas.width).toBe(800)
+    expect(canvas.height).toBe(400)
+    expect(syncTrendsCanvasBackingSize(canvas, 400, 200, 2)).toBe(false)
+
+    // Gap between 2nd (1s) and 3rd (10s) point exceeds 2.5x * 1s = 2.5s
+    const series = [
+      makePoint(baseMs, { min: 8, max: 12, avg: 10, last: 11 }),
+      makePoint(baseMs + 1_000, { min: 14, max: 18, avg: 16, last: 17 }),
+      makePoint(baseMs + 10_000, { min: 22, max: 28, avg: 25, last: 26 }),
+      makePoint(baseMs + 11_000, { min: 24, max: 30, avg: 27, last: 28 }),
+    ]
+    const viewStart = baseMs
+    const viewEnd = baseMs + 12_000
+    const yBounds = { yMin: 5, yMax: 35 }
+    const xTicks = computeAdaptiveXTicks(viewStart, viewEnd, 4)
+    const yTicks = computeNiceYTicks(yBounds.yMin, yBounds.yMax, 4)
+
+    const avgSpy = createMock2dContext()
+    renderTrendsCanvas({
+      ctx: avgSpy.ctx,
+      width: 400,
+      height: 200,
+      dpr: 2,
+      series,
+      viewStart,
+      viewEnd,
+      yBounds,
+      valueMode: 'avg',
+      xTicks,
+      yTicks,
+      hoveredPoint: series[1],
+      expectedIntervalMs: 1_000,
+    })
+
+    expect(avgSpy.mock.setTransform).toHaveBeenCalledWith(2, 0, 0, 2, 0, 0)
+    expect(avgSpy.operations.filter((op) => op === 'fill:rgba(56, 189, 248, 0.16)')).toHaveLength(2)
+    expect(avgSpy.operations.filter((op) => op === 'stroke:#38bdf8')).toHaveLength(2)
+    expect(avgSpy.mock.arc).toHaveBeenCalled()
+
+    const lastSpy = createMock2dContext()
+    renderTrendsCanvas({
+      ctx: lastSpy.ctx,
+      width: 400,
+      height: 200,
+      dpr: 1,
+      series,
+      viewStart,
+      viewEnd,
+      yBounds,
+      valueMode: 'last',
+      xTicks,
+      yTicks,
+      expectedIntervalMs: 1_000,
+    })
+    expect(lastSpy.operations.filter((op) => op === 'fill:rgba(56, 189, 248, 0.16)')).toHaveLength(2)
+
+    for (const hiddenMode of ['min', 'max'] as const) {
+      const hiddenSpy = createMock2dContext()
+      renderTrendsCanvas({
+        ctx: hiddenSpy.ctx,
+        width: 400,
+        height: 200,
+        dpr: 1,
+        series,
+        viewStart,
+        viewEnd,
+        yBounds,
+        valueMode: hiddenMode,
+        xTicks,
+        yTicks,
+        expectedIntervalMs: 1_000,
+      })
+
+      expect(hiddenSpy.operations).not.toContain('fill:rgba(56, 189, 248, 0.16)')
+      expect(hiddenSpy.operations.filter((op) => op === 'stroke:#38bdf8')).toHaveLength(2)
+    }
+  })
+
+  it('coalesces wheel X zoom and drag pan in rAF, locks Y pan in auto mode, and cleans up on unmount', () => {
+    const rafQueue: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    const cancelSpy = vi.fn()
+    vi.stubGlobal('cancelAnimationFrame', cancelSpy)
+
+    const container = document.createElement('div')
+    vi.spyOn(container, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 400,
+      height: 200,
+      right: 400,
+      bottom: 200,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+    const containerRef = createRef<HTMLElement>()
+    containerRef.current = container
+
+    const onViewportXChange = vi.fn()
+    const onPanYChange = vi.fn()
+    const onHoverChange = vi.fn()
+    const series = [makePoint(baseMs + 5_000), makePoint(baseMs + 15_000)]
+
+    const { result, rerender, unmount } = renderHook(
+      ({ yScaleMode }: { yScaleMode: 'auto' | 'manual' }) =>
+        useTrendsCanvasGestures({
+          containerRef,
+          series,
+          viewStart: baseMs,
+          viewEnd: baseMs + 20_000,
+          yScaleMode,
+          yBounds: { yMin: 0, yMax: 100 },
+          nowMs: baseMs + 30_000,
+          onViewportXChange,
+          onPanYChange,
+          onHoverChange,
+        }),
+      { initialProps: { yScaleMode: 'auto' } },
+    )
+
+    container.dispatchEvent(
+      new WheelEvent('wheel', { deltaY: -120, clientX: 200, cancelable: true }),
+    )
+    expect(onViewportXChange).not.toHaveBeenCalled()
+    expect(rafQueue.length).toBe(1)
+    rafQueue.shift()!(16)
+    expect(onViewportXChange).toHaveBeenCalledTimes(1)
+    const zoomed = onViewportXChange.mock.calls[0][0]
+    expect(zoomed.viewEnd - zoomed.viewStart).toBeLessThan(20_000)
+
+    act(() => {
+      result.current.handlers.onPointerDown({
+        button: 0,
+        pointerId: 1,
+        clientX: 200,
+        clientY: 100,
+      } as unknown as React.PointerEvent<HTMLElement>)
+    })
+    result.current.handlers.onPointerMove({
+      pointerId: 1,
+      clientX: 160,
+      clientY: 140,
+    } as unknown as React.PointerEvent<HTMLElement>)
+    rafQueue.shift()!(32)
+    expect(onViewportXChange).toHaveBeenCalledTimes(2)
+    expect(onPanYChange).not.toHaveBeenCalled()
+
+    rerender({ yScaleMode: 'manual' })
+    result.current.handlers.onPointerMove({
+      pointerId: 1,
+      clientX: 160,
+      clientY: 180,
+    } as unknown as React.PointerEvent<HTMLElement>)
+    rafQueue.shift()!(48)
+    expect(onPanYChange).toHaveBeenCalledTimes(1)
+
+    container.dispatchEvent(new WheelEvent('wheel', { deltaY: -60, clientX: 100, cancelable: true }))
+    unmount()
+    expect(cancelSpy).toHaveBeenCalled()
+  })
+
+  it('renders HTML/Tailwind axes, weighted summary, 5-field hover tooltip, Y slider manual lock, Reset/Auto, and ResizeObserver cleanup', () => {
+    const rafQueue: FrameRequestCallback[] = []
+    vi.stubGlobal('requestAnimationFrame', (cb: FrameRequestCallback) => {
+      rafQueue.push(cb)
+      return rafQueue.length
+    })
+    vi.stubGlobal('cancelAnimationFrame', vi.fn())
+
+    const disconnectSpy = vi.fn()
+    let resizeCallback: ResizeObserverCallback | null = null
+    class MockResizeObserver {
+      constructor(cb: ResizeObserverCallback) {
+        resizeCallback = cb
+      }
+      observe = vi.fn()
+      disconnect = disconnectSpy
+      unobserve = vi.fn()
+    }
+    vi.stubGlobal('ResizeObserver', MockResizeObserver)
+
+    const points: TelemetryHistoryPoint[] = [
+      makePoint(baseMs + 10_000, { min: 10, max: 20, avg: 12, last: 15, count: 1 }),
+      makePoint(baseMs + 20_000, { min: 18, max: 30, avg: 24, last: 28, count: 3 }),
+      // Overscan point outside [baseMs, baseMs + 30_000] must be excluded from visible summary
+      makePoint(baseMs + 45_000, { min: 90, max: 110, avg: 100, last: 100, count: 10 }),
+    ]
+    const projection: DispatchTrendsProjection = {
+      valueMode: 'avg',
+      response: {
+        edgeId: 'edge-1',
+        deviceId: 'pump-1',
+        metric: 'pressure',
+        dateStart: new Date(baseMs).toISOString(),
+        dateEnd: new Date(baseMs + 30_000).toISOString(),
+        maxPoints: 300,
+        series: points,
+      },
+      chartPoints: [],
+      tableRows: [],
+    }
+
+    const onYScaleChange = vi.fn()
+    const { rerender, unmount } = render(
+      <DispatchTrendsChart
+        projection={projection}
+        viewStart={baseMs}
+        viewEnd={baseMs + 30_000}
+        onYScaleChange={onYScaleChange}
+      />,
+    )
+
+    expect(screen.getByTestId('dispatch-trends-chart')).toHaveAttribute('data-value-mode', 'avg')
+    const summary = screen.getByTestId('dispatch-trends-history-summary')
+    expect(summary).toHaveTextContent('edge-1 / pump-1 / pressure')
+    expect(summary).toHaveTextContent('21')
+    expect(summary).toHaveTextContent('4')
+
+    const slider = screen.getByRole('slider', { name: /Y scale/i })
+    fireEvent.change(slider, { target: { value: '40' } })
+    expect(onYScaleChange).toHaveBeenCalledWith(
+      'manual',
+      expect.objectContaining({
+        yMin: expect.any(Number),
+        yMax: expect.any(Number),
+      }),
+    )
+
+    fireEvent.click(screen.getByRole('button', { name: /Reset \/ Auto/i }))
+    expect(onYScaleChange).toHaveBeenLastCalledWith('auto', null)
+
+    const plotArea = screen.getByTestId('dispatch-trends-plot-area')
+    vi.spyOn(plotArea, 'getBoundingClientRect').mockReturnValue({
+      left: 0,
+      top: 0,
+      width: 600,
+      height: 240,
+      right: 600,
+      bottom: 240,
+      x: 0,
+      y: 0,
+      toJSON: () => ({}),
+    })
+
+    expect(resizeCallback).not.toBeNull()
+    act(() => {
+      resizeCallback!(
+        [
+          {
+            target: plotArea,
+            contentRect: { width: 600, height: 240 } as DOMRectReadOnly,
+          } as unknown as ResizeObserverEntry,
+        ],
+        {} as ResizeObserver,
+      )
+    })
+
+    // Hover near second bucket (20_000ms out of 30_000ms -> x=400 of 600)
+    fireEvent.pointerMove(plotArea, { clientX: 400, clientY: 120 })
+    act(() => {
+      while (rafQueue.length > 0) {
+        rafQueue.shift()!(16)
+      }
+    })
+
+    const tooltip = screen.getByTestId('dispatch-trends-tooltip')
+    expect(tooltip).toHaveTextContent('avg24')
+    expect(tooltip).toHaveTextContent('min18')
+    expect(tooltip).toHaveTextContent('max30')
+    expect(tooltip).toHaveTextContent('last28')
+    expect(tooltip).toHaveTextContent('count3')
+
+    // Empty visible window keeps chart mounted and shows overlay
+    rerender(
+      <DispatchTrendsChart
+        projection={projection}
+        viewStart={baseMs + 100_000}
+        viewEnd={baseMs + 130_000}
+      />,
+    )
+    expect(screen.getByTestId('dispatch-trends-chart')).toBeInTheDocument()
+    expect(
+      within(screen.getByTestId('dispatch-trends-chart')).getByTestId(
+        'dispatch-trends-empty-overlay',
+      ),
+    ).toBeInTheDocument()
+
+    unmount()
+    expect(disconnectSpy).toHaveBeenCalled()
+  })
+})
