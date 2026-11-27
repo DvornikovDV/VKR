@@ -12,6 +12,10 @@ export interface TelemetryHistoryRequestParams {
   maxPoints: number
 }
 
+export interface TelemetryHistoryRequestOptions {
+  signal?: AbortSignal
+}
+
 export interface TelemetryHistoryPoint {
   timeStart: string
   timeEnd: string
@@ -48,8 +52,10 @@ function buildTelemetryHistoryQuery(params: TelemetryHistoryRequestParams): stri
 
 export function getTelemetryHistory(
   params: TelemetryHistoryRequestParams,
+  options?: TelemetryHistoryRequestOptions,
 ): Promise<TelemetryHistoryResponse> {
-  return apiClient.get<TelemetryHistoryResponse>(
-    `/telemetry/historic?${buildTelemetryHistoryQuery(params)}`,
-  )
+  const endpoint = `/telemetry/historic?${buildTelemetryHistoryQuery(params)}`
+  return options?.signal
+    ? apiClient.get<TelemetryHistoryResponse>(endpoint, { signal: options.signal })
+    : apiClient.get<TelemetryHistoryResponse>(endpoint)
 }

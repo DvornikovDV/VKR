@@ -65,4 +65,47 @@ describe('telemetry history contract anchors', () => {
 
     expect(apiClient.get).toHaveBeenCalledWith(`/telemetry/historic?${expectedQuery}`)
   })
+
+  it('forwards AbortSignal to apiClient.get when provided', async () => {
+    const response: TelemetryHistoryResponse = {
+      edgeId: 'edge-1',
+      deviceId: 'pump-1',
+      metric: 'temperature',
+      dateStart: '2026-05-13T00:00:00.000Z',
+      dateEnd: '2026-05-13T01:00:00.000Z',
+      maxPoints: 120,
+      series: [],
+    }
+    vi.mocked(apiClient.get).mockResolvedValue(response)
+
+    const controller = new AbortController()
+
+    await expect(
+      getTelemetryHistory(
+        {
+          edgeId: 'edge-1',
+          deviceId: 'pump-1',
+          metric: 'temperature',
+          date_start: '2026-05-13T00:00:00.000Z',
+          date_end: '2026-05-13T01:00:00.000Z',
+          maxPoints: 120,
+        },
+        { signal: controller.signal },
+      ),
+    ).resolves.toEqual(response)
+
+    const expectedQuery = new URLSearchParams({
+      edgeId: 'edge-1',
+      deviceId: 'pump-1',
+      metric: 'temperature',
+      date_start: '2026-05-13T00:00:00.000Z',
+      date_end: '2026-05-13T01:00:00.000Z',
+      maxPoints: '120',
+    }).toString()
+
+    expect(apiClient.get).toHaveBeenCalledWith(
+      `/telemetry/historic?${expectedQuery}`,
+      { signal: controller.signal },
+    )
+  })
 })
