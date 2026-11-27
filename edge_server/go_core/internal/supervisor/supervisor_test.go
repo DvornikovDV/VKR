@@ -963,3 +963,88 @@ func TestSupervisor_InternalAPIAuth(t *testing.T) {
 		}
 	})
 }
+
+type flakyCloudClient struct {
+	mu       sync.Mutex
+	failures int
+	calls    int
+	resp     *supervisor.NodeConfigsResponseDTO
+	err      error
+}
+
+func (f *flakyCloudClient) FetchConfigs(ctx context.Context, vpsNodeID string, infraToken string) (*supervisor.NodeConfigsResponseDTO, error) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.calls++
+	if f.calls <= f.failures {
+		return nil, f.err
+	}
+	return f.resp, nil
+}
+
+func (f *flakyCloudClient) RefreshSessionToken(ctx context.Context, vpsNodeID string, infraToken string, edgeID string) (string, error) {
+	return "", nil
+}
+
+func TestSupervisor_StartRetriesTransientFetchConfigsError(t *testing.T) {
+	t.Setenv("SUPERVISOR_INTERNAL_PORT", "18086")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	flaky := &flakyCloudClient{
+		failures: 2,
+		err:      errors.New("connection refused"),
+		resp:     &supervisor.NodeConfigsResponseDTO{},
+	}
+
+	sup := supervisor.New(flaky, "vps-1", "secret", func(ctx context.Context, cfg []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
+		return func() {}, nil
+	})
+	sup.SetFetchRetryPolicy(4, time.Millisecond)
+
+	if err := sup.Start(ctx); err != nil {
+		t.Fatalf("expected Start to succeed after transient FetchConfigs errors, got %v", err)
+	}
+	defer sup.Stop()
+
+	flaky.mu.Lock()
+	calls := flaky.calls
+	flaky.mu.Unlock()
+	if calls != 3 {
+		t.Fatalf("expected 3 FetchConfigs attempts, got %d", calls)
+	}
+}
+
+func TestSupervisor_DefaultInternalHostBindsLoopbackAndSupportsEnvOverride(t *testing.T) {
+	t.Setenv("SUPERVISOR_INTERNAL_PORT", "18087")
+	t.Setenv("SUPERVISOR_INTERNAL_HOST", "127.0.0.1")
+
+	ctx, cancel := context.WithTimeout(context.Background(), 5*time.Second)
+	defer cancel()
+
+	sup := supervisor.New(&mockCloudClient{resp: &supervisor.NodeConfigsResponseDTO{}}, "vps-1", "secret", func(ctx context.Context, cfg []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
+		return func() {}, nil
+	})
+	if err := sup.Start(ctx); err != nil {
+		t.Fatalf("Start failed: %v", err)
+	}
+	defer sup.Stop()
+
+	time.Sleep(50 * time.Millisecond)
+
+	req, err := http.NewRequest(http.MethodDelete, "http://127.0.0.1:18087/api/internal/supervisor/stop/missing-edge", nil)
+	if err != nil {
+		t.Fatalf("Failed to create request: %v", err)
+	}
+	req.Header.Set("Authorization", "Bearer secret")
+
+	resp, err := http.DefaultClient.Do(req)
+	if err != nil {
+		t.Fatalf("Expected loopback internal API to respond, got %v", err)
+	}
+	resp.Body.Close()
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("Expected 404 for unknown edge on loopback internal API, got %d", resp.StatusCode)
+	}
+}

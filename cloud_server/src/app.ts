@@ -5,7 +5,8 @@ import mongoose from 'mongoose';
 import { ENV } from './config/env';
 import { connectDatabase, disconnectDatabase } from './database/mongoose';
 import { ensureTelemetryCollection } from './models/Telemetry';
-import { initSocketIO } from './socket/io';
+import { closeSocketIO, initSocketIO } from './socket/io';
+import { TelemetryAggregatorService } from './services/telemetry-aggregator.service';
 import { errorMiddleware, notFoundMiddleware } from './api/middlewares/error.middleware';
 import apiRouter from './api/routes';
 import authRouter from './api/auth.routes';
@@ -62,18 +63,38 @@ async function start(): Promise<void> {
 }
 
 // ── Graceful shutdown ─────────────────────────────────────────────────────
-async function shutdown(signal: string): Promise<void> {
-    console.log(`\n[cloud-server] Received ${signal}. Shutting down gracefully...`);
-    server.close(async () => {
-        await disconnectDatabase();
-        console.log('[cloud-server] Shutdown complete');
-        process.exit(0);
-    });
-    // Force exit after 10s if graceful shutdown hangs
-    setTimeout(() => {
-        console.error('[cloud-server] Forced exit after timeout');
-        process.exit(1);
-    }, 10_000).unref();
+let shutdownPromise: Promise<void> | null = null;
+
+export function shutdown(signal: string): Promise<void> {
+    if (shutdownPromise) {
+        return shutdownPromise;
+    }
+
+    shutdownPromise = (async () => {
+        console.log(`\n[cloud-server] Received ${signal}. Shutting down gracefully...`);
+
+        // Force exit after 10s if graceful shutdown hangs
+        const forceTimer = setTimeout(() => {
+            console.error('[cloud-server] Forced exit after timeout');
+            process.exit(1);
+        }, 10_000);
+        forceTimer.unref();
+
+        try {
+            await closeSocketIO(server);
+            await TelemetryAggregatorService.drain({ force: true });
+            await disconnectDatabase();
+            clearTimeout(forceTimer);
+            console.log('[cloud-server] Shutdown complete');
+            process.exit(0);
+        } catch (err: unknown) {
+            clearTimeout(forceTimer);
+            console.error('[cloud-server] Error during shutdown:', err);
+            process.exit(1);
+        }
+    })();
+
+    return shutdownPromise;
 }
 
 process.on('SIGTERM', () => void shutdown('SIGTERM'));

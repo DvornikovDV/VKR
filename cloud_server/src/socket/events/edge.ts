@@ -11,6 +11,7 @@ import {
     markTrustedSessionLost,
     shouldSkipOfflineTransition,
 } from './edge-runtime-session';
+import { isServerShuttingDown } from '../io';
 import { registerCommandResultHandler } from './command';
 import { registerTelemetryHandler } from './telemetry';
 import { registerCapabilitiesCatalogHandler } from './capabilities';
@@ -199,7 +200,11 @@ export function registerEdgeNamespace(io: IOServer): void {
             untrackPendingAuthenticatedEdgeSocket(edgeId, socket);
             markTrustedSessionLost(socket);
             console.log(`[edge] Edge disconnected: ${edgeId} - reason: ${reason}`);
-            if (getActiveEdgeSocketCount(edgeId) === 0 && !shouldSkipOfflineTransition(socket)) {
+            if (
+                getActiveEdgeSocketCount(edgeId) === 0 &&
+                !shouldSkipOfflineTransition(socket) &&
+                !isServerShuttingDown()
+            ) {
                 void (async () => {
                     const lastSeenAt = await markEdgeOffline(edgeId);
                     io.to(edgeId).emit('edge_status', {

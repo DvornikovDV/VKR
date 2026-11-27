@@ -15,6 +15,11 @@ import { registerSubscribeHandler } from './events/subscribe';
 
 let _io: Server | null = null;
 let _drainHandle: NodeJS.Timeout | null = null;
+let _shuttingDown = false;
+
+export function isServerShuttingDown(): boolean {
+    return _shuttingDown;
+}
 
 export function initSocketIO(httpServer: HttpServer): Server {
     if (_io) {
@@ -87,7 +92,34 @@ export function getConnectedEdgeSocketCount(edgeId?: string): number {
     return getActiveEdgeSocketCount(edgeId);
 }
 
+export async function closeSocketIO(httpServer?: HttpServer): Promise<void> {
+    _shuttingDown = true;
+
+    if (_drainHandle) {
+        TelemetryAggregatorService.stopDrainLoop(_drainHandle);
+        _drainHandle = null;
+    }
+
+    const ioToClose = _io;
+    _io = null;
+
+    if (ioToClose) {
+        const closePromise = ioToClose.close();
+        httpServer?.closeAllConnections?.();
+        await closePromise;
+        return;
+    }
+
+    if (httpServer?.listening) {
+        await new Promise<void>((resolve) => {
+            httpServer.close(() => resolve());
+            httpServer.closeAllConnections?.();
+        });
+    }
+}
+
 export function _resetIO(): void {
+    _shuttingDown = false;
     if (_drainHandle) {
         TelemetryAggregatorService.stopDrainLoop(_drainHandle);
         _drainHandle = null;

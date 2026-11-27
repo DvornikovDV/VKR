@@ -8,6 +8,7 @@ import (
 	"os"
 	"os/signal"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 
@@ -66,7 +67,8 @@ func main() {
 		defer stop()
 
 		cloudClient := supervisor.NewHTTPCloudClient(cloudURL)
-		spawner := newSupervisorSpawnerWithRefresher(cloudURL, cloudClient, vpsNodeID, infraToken)
+		var activeRunners sync.WaitGroup
+		spawner := newSupervisorSpawnerWithRefresherAndWaitGroup(cloudURL, cloudClient, vpsNodeID, infraToken, &activeRunners)
 
 		sup := supervisor.New(cloudClient, vpsNodeID, infraToken, spawner)
 		if err := sup.Start(ctx); err != nil {
@@ -76,6 +78,7 @@ func main() {
 
 		<-ctx.Done()
 		sup.Stop()
+		waitForWaitGroupWithTimeout(&activeRunners, 5*time.Second)
 		return
 	}
 
@@ -176,13 +179,24 @@ func newSupervisorSpawnerWithRefresher(
 	vpsNodeID string,
 	infraToken string,
 ) supervisor.ProcessSpawner {
-	return newSupervisorSpawnerWithAllDeps(
+	return newSupervisorSpawnerWithRefresherAndWaitGroup(cloudURL, cloudClient, vpsNodeID, infraToken, nil)
+}
+
+func newSupervisorSpawnerWithRefresherAndWaitGroup(
+	cloudURL string,
+	cloudClient supervisor.CloudClient,
+	vpsNodeID string,
+	infraToken string,
+	wg *sync.WaitGroup,
+) supervisor.ProcessSpawner {
+	return newSupervisorSpawnerWithWaitGroup(
 		cloudURL,
 		func(cfg cloud.WebSocketTransportConfig) (cloud.Transport, error) {
 			return cloud.NewWebSocketTransport(cfg)
 		},
 		runtimeapp.NewManaged,
 		newSupervisorTokenRefresherFactory(cloudClient, vpsNodeID, infraToken),
+		wg,
 	)
 }
 
@@ -225,6 +239,16 @@ func newSupervisorSpawnerWithAllDeps(
 	launchProcess supervisorProcessLauncher,
 	makeRefresher supervisorTokenRefresherFactory,
 ) supervisor.ProcessSpawner {
+	return newSupervisorSpawnerWithWaitGroup(cloudURL, newTransport, launchProcess, makeRefresher, nil)
+}
+
+func newSupervisorSpawnerWithWaitGroup(
+	cloudURL string,
+	newTransport supervisorTransportFactory,
+	launchProcess supervisorProcessLauncher,
+	makeRefresher supervisorTokenRefresherFactory,
+	wg *sync.WaitGroup,
+) supervisor.ProcessSpawner {
 	return func(spawnCtx context.Context, cfgRaw []byte, edgeID, sessionToken string, pollingEnabled bool) (context.CancelFunc, error) {
 		validated, err := edgeconfig.ValidateBusinessConfig(cfgRaw)
 		if err != nil {
@@ -260,13 +284,35 @@ func newSupervisorSpawnerWithAllDeps(
 			}
 		}
 
+		if wg != nil {
+			wg.Add(1)
+		}
 		go func() {
+			if wg != nil {
+				defer wg.Done()
+			}
 			if err := process.Runner.Run(appCtx); err != nil {
 				fmt.Fprintf(os.Stderr, "runtimeapp for edgeId %q failed: %v\n", edgeID, err)
 			}
 		}()
 
 		return appCancel, nil
+	}
+}
+
+func waitForWaitGroupWithTimeout(wg *sync.WaitGroup, timeout time.Duration) {
+	if wg == nil {
+		return
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	select {
+	case <-done:
+	case <-time.After(timeout):
+		fmt.Fprintf(os.Stderr, "edge runtime: timed out waiting %s for managed runners to stop\n", timeout)
 	}
 }
 

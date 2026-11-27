@@ -39,14 +39,21 @@ describe('infraAuth Middleware', () => {
         expect(next).not.toHaveBeenCalled();
     });
 
-    it('should reject requests with invalid token', () => {
-        (req.header as any).mockReturnValue('Bearer invalid-token');
+    it('should reject requests with invalid token of matching or different length', () => {
+        for (const candidate of ['short', 'invalid-token', 'much-longer-invalid-token-value']) {
+            const localNext = vi.fn();
+            const localRes = {
+                status: vi.fn().mockReturnThis(),
+                json: vi.fn(),
+            };
+            (req.header as any).mockReturnValue(`Bearer ${candidate}`);
 
-        infraAuth(req as Request, res as Response, next);
+            infraAuth(req as Request, localRes as unknown as Response, localNext);
 
-        expect(res.status).toHaveBeenCalledWith(403);
-        expect(res.json).toHaveBeenCalledWith({ error: 'Forbidden: Invalid INFRA_TOKEN' });
-        expect(next).not.toHaveBeenCalled();
+            expect(localRes.status).toHaveBeenCalledWith(403);
+            expect(localRes.json).toHaveBeenCalledWith({ error: 'Forbidden: Invalid INFRA_TOKEN' });
+            expect(localNext).not.toHaveBeenCalled();
+        }
     });
 
     it('should call next() for valid token', () => {

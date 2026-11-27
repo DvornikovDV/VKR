@@ -10,6 +10,7 @@ WorkingDirectory=/opt/vkr/edge
 EnvironmentFile=/opt/vkr/edge/.env
 ExecStart=/opt/vkr/edge/vkr-edge
 Restart=on-failure
+TimeoutStopSec=15
 
 [Install]
 WantedBy=multi-user.target

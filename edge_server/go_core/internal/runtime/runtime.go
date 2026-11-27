@@ -570,6 +570,7 @@ func (r *Runner) Run(ctx context.Context) error {
 	bootstrap := r.currentBootstrapSession()
 	if bootstrap == nil {
 		<-ctx.Done()
+		r.StopPolling()
 		return nil
 	}
 
@@ -597,6 +598,7 @@ func (r *Runner) Run(ctx context.Context) error {
 			if client != nil {
 				_ = client.Disconnect()
 			}
+			r.StopPolling()
 			return nil
 		default:
 		}
@@ -712,6 +714,7 @@ func (r *Runner) Run(ctx context.Context) error {
 		if err := client.Connect(ctx, auth); err != nil {
 			log.Printf("[runtimeapp] Failed to connect to Cloud for edgeId %q: %v", auth.EdgeID, err)
 			if ctx.Err() != nil {
+				r.StopPolling()
 				return nil
 			}
 
@@ -760,6 +763,7 @@ func (r *Runner) Run(ctx context.Context) error {
 				return err
 			case <-ctx.Done():
 				_ = client.Disconnect()
+				r.StopPolling()
 				return nil
 			case lifecycleEvent := <-lifecycleEvents:
 				_ = client.Disconnect()
@@ -807,6 +811,7 @@ func (r *Runner) waitForNextReconnect(ctx context.Context, client *cloud.SocketI
 	*reconnectAttempt++
 	if err := r.waitForReconnectAttempt(ctx, *reconnectAttempt); err != nil {
 		if ctx.Err() != nil || errors.Is(err, context.Canceled) {
+			r.StopPolling()
 			return false, nil
 		}
 		if errors.Is(err, ErrReconnectAttemptsExhausted) {
@@ -886,6 +891,7 @@ func (r *Runner) waitForShutdown(ctx context.Context, client *cloud.SocketIOClie
 			if client != nil {
 				_ = client.Disconnect()
 			}
+			r.StopPolling()
 			return nil
 		}
 	}

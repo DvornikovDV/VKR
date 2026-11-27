@@ -11,7 +11,7 @@
         "dev:cloud": "npm --prefix cloud_server run dev",
         "dev:client": "npm --prefix client run dev",
         "dev:edge": "wait-on tcp:127.0.0.1:4000 && cd edge_server/go_core && cross-env VPS_NODE_ID=edge-node-01 INFRA_TOKEN=dev_infra_token CLOUD_URL=http://127.0.0.1:4000 go run ./cmd/edge-runtime",
-        "dev": "npm run setup:env && concurrently \"npm run dev:cloud\" \"npm run dev:client\" \"npm run dev:edge\""
+        "dev": "node scripts/dev.mjs"
     },
     "keywords": [
         "scada",

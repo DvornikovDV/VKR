@@ -382,3 +382,19 @@ func TestNewSupervisorTokenRefresherFactory_MapsTerminalErrors(t *testing.T) {
 		})
 	}
 }
+
+func TestWaitForWaitGroupWithTimeout_WaitsForCompletion(t *testing.T) {
+	var wg sync.WaitGroup
+	wg.Add(1)
+	finished := false
+	go func() {
+		time.Sleep(20 * time.Millisecond)
+		finished = true
+		wg.Done()
+	}()
+
+	waitForWaitGroupWithTimeout(&wg, time.Second)
+	if !finished {
+		t.Fatal("expected waitForWaitGroupWithTimeout to wait until WaitGroup finishes")
+	}
+}
