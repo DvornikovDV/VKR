@@ -1,9 +1,17 @@
 import { describe, expect, it } from 'vitest'
 import {
+  clampDispatchTrendsWindowToRetention,
+  computeDispatchTrendsOverscanWindow,
   createDispatchTrendsDefaultFilter,
+  createDispatchTrendsPresetRange,
+  DISPATCH_TRENDS_OVERSCAN_RATIO,
+  DISPATCH_TRENDS_PRESETS,
+  DISPATCH_TRENDS_RETENTION_MS,
   DISPATCH_TRENDS_VALUE_MODES,
+  formatDispatchTrendsLocalInput,
   formatDispatchTrendsTimestamp,
   fromDispatchTrendsDateTimeLocalValue,
+  parseDispatchTrendsLocalInput,
   projectDispatchTrendsHistoryResponse,
   selectDispatchTrendsNumericMetricOptions,
   toDispatchTrendsDateTimeLocalValue,
@@ -194,5 +202,80 @@ describe('dispatch trends helpers', () => {
     )
     expect(formatted).not.toMatch(/\bAM\b|\bPM\b/i)
     expect(formatDispatchTrendsTimestamp('not-a-date')).toBe('not-a-date')
+  })
+
+  it('formats and parses 24-hour local YYYY-MM-DD HH:mm[:ss] input values', () => {
+    const localDate = new Date(2026, 4, 13, 15, 50, 9)
+    const pad = (part: number) => String(part).padStart(2, '0')
+    const expectedLocal = [
+      localDate.getFullYear(),
+      '-',
+      pad(localDate.getMonth() + 1),
+      '-',
+      pad(localDate.getDate()),
+      ' ',
+      pad(localDate.getHours()),
+      ':',
+      pad(localDate.getMinutes()),
+      ':',
+      pad(localDate.getSeconds()),
+    ].join('')
+
+    expect(formatDispatchTrendsLocalInput(localDate.toISOString())).toBe(expectedLocal)
+    expect(formatDispatchTrendsLocalInput('not-a-date')).toBe('')
+
+    expect(parseDispatchTrendsLocalInput('2026-05-13 15:50')).toBe(
+      new Date(2026, 4, 13, 15, 50, 0).getTime(),
+    )
+    expect(parseDispatchTrendsLocalInput('2026-05-13 15:50:09')).toBe(localDate.getTime())
+    expect(parseDispatchTrendsLocalInput('2026-02-30 12:00')).toBeNull()
+    expect(parseDispatchTrendsLocalInput('2026-05-13 25:00')).toBeNull()
+    expect(parseDispatchTrendsLocalInput('2026-05-13 03:50 PM')).toBeNull()
+    expect(parseDispatchTrendsLocalInput('not-a-date')).toBeNull()
+  })
+
+  it('creates interval presets anchored to now and clamps retention + 0.25 overscan windows', () => {
+    const now = new Date('2026-05-13T12:00:00.000Z')
+    const nowMs = now.getTime()
+
+    expect(DISPATCH_TRENDS_PRESETS).toEqual(['15m', '1h', '6h', '24h', '7d'])
+    expect(createDispatchTrendsPresetRange('15m', now)).toEqual({
+      dateStart: new Date(nowMs - 15 * 60 * 1_000).toISOString(),
+      dateEnd: now.toISOString(),
+    })
+    expect(createDispatchTrendsPresetRange('7d', now)).toEqual({
+      dateStart: new Date(nowMs - DISPATCH_TRENDS_RETENTION_MS).toISOString(),
+      dateEnd: now.toISOString(),
+    })
+
+    const clamped = clampDispatchTrendsWindowToRetention(
+      nowMs - DISPATCH_TRENDS_RETENTION_MS - 30 * 60 * 1_000,
+      nowMs + 10 * 60 * 1_000,
+      nowMs,
+    )
+    expect(clamped).toEqual({
+      viewStart: nowMs - DISPATCH_TRENDS_RETENTION_MS,
+      viewEnd: nowMs,
+    })
+
+    expect(DISPATCH_TRENDS_OVERSCAN_RATIO).toBe(0.25)
+
+    const midStart = nowMs - 3 * 60 * 60 * 1_000
+    const midEnd = nowMs - 2 * 60 * 60 * 1_000
+    const midOverscan = computeDispatchTrendsOverscanWindow(midStart, midEnd, nowMs)
+    expect(midOverscan).toEqual({
+      fetchStart: midStart - 15 * 60 * 1_000,
+      fetchEnd: midEnd + 15 * 60 * 1_000,
+      dateStart: new Date(midStart - 15 * 60 * 1_000).toISOString(),
+      dateEnd: new Date(midEnd + 15 * 60 * 1_000).toISOString(),
+    })
+
+    const edgeOverscan = computeDispatchTrendsOverscanWindow(
+      nowMs - 60 * 60 * 1_000,
+      nowMs,
+      nowMs,
+    )
+    expect(edgeOverscan.fetchStart).toBe(nowMs - 75 * 60 * 1_000)
+    expect(edgeOverscan.fetchEnd).toBe(nowMs)
   })
 })

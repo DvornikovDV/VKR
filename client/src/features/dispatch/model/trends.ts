@@ -16,6 +16,34 @@ export const DISPATCH_TRENDS_VIEW_MODES = ['chart', 'table', 'both'] as const
 
 export type DispatchTrendsViewMode = (typeof DISPATCH_TRENDS_VIEW_MODES)[number]
 
+export const DISPATCH_TRENDS_RETENTION_MS = 7 * 24 * 60 * 60 * 1_000
+export const DISPATCH_TRENDS_MIN_VIEW_SPAN_MS = 1_000
+export const DISPATCH_TRENDS_OVERSCAN_RATIO = 0.25
+
+export const DISPATCH_TRENDS_PRESETS = ['15m', '1h', '6h', '24h', '7d'] as const
+
+export type DispatchTrendsPreset = (typeof DISPATCH_TRENDS_PRESETS)[number]
+
+export const DISPATCH_TRENDS_PRESET_DURATIONS_MS: Record<DispatchTrendsPreset, number> = {
+  '15m': 15 * 60 * 1_000,
+  '1h': 60 * 60 * 1_000,
+  '6h': 6 * 60 * 60 * 1_000,
+  '24h': 24 * 60 * 60 * 1_000,
+  '7d': DISPATCH_TRENDS_RETENTION_MS,
+}
+
+export interface DispatchTrendsViewportWindow {
+  viewStart: number
+  viewEnd: number
+}
+
+export interface DispatchTrendsOverscanWindow {
+  fetchStart: number
+  fetchEnd: number
+  dateStart: string
+  dateEnd: string
+}
+
 export type DispatchTrendsLoadState = 'idle' | 'loading' | 'ready' | 'empty' | 'error'
 
 export interface DispatchTrendsRange {
@@ -155,6 +183,152 @@ export function fromDispatchTrendsDateTimeLocalValue(value: string): string {
 
   const timestamp = Date.parse(value)
   return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : value
+}
+
+function resolveTimestampMs(value: string | number | Date): number | null {
+  if (value instanceof Date) {
+    const ms = value.getTime()
+    return Number.isFinite(ms) ? ms : null
+  }
+  if (typeof value === 'number') {
+    return Number.isFinite(value) ? value : null
+  }
+  return parseTime(value)
+}
+
+export function formatDispatchTrendsLocalInput(value: string | number | Date): string {
+  const timestamp = resolveTimestampMs(value)
+  if (timestamp === null) {
+    return ''
+  }
+
+  const date = new Date(timestamp)
+  return [
+    date.getFullYear(),
+    '-',
+    padDateTimeLocalPart(date.getMonth() + 1),
+    '-',
+    padDateTimeLocalPart(date.getDate()),
+    ' ',
+    padDateTimeLocalPart(date.getHours()),
+    ':',
+    padDateTimeLocalPart(date.getMinutes()),
+    ':',
+    padDateTimeLocalPart(date.getSeconds()),
+  ].join('')
+}
+
+const LOCAL_INPUT_PATTERN = /^(\d{4})-(\d{2})-(\d{2}) (\d{2}):(\d{2})(?::(\d{2}))?$/
+
+export function parseDispatchTrendsLocalInput(value: string): number | null {
+  const match = LOCAL_INPUT_PATTERN.exec(value.trim())
+  if (!match) {
+    return null
+  }
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const hour = Number(match[4])
+  const minute = Number(match[5])
+  const second = match[6] === undefined ? 0 : Number(match[6])
+
+  if (
+    month < 1 ||
+    month > 12 ||
+    day < 1 ||
+    day > 31 ||
+    hour < 0 ||
+    hour > 23 ||
+    minute < 0 ||
+    minute > 59 ||
+    second < 0 ||
+    second > 59
+  ) {
+    return null
+  }
+
+  const parsed = new Date(year, month - 1, day, hour, minute, second, 0)
+  if (
+    parsed.getFullYear() !== year ||
+    parsed.getMonth() !== month - 1 ||
+    parsed.getDate() !== day ||
+    parsed.getHours() !== hour ||
+    parsed.getMinutes() !== minute ||
+    parsed.getSeconds() !== second
+  ) {
+    return null
+  }
+
+  return parsed.getTime()
+}
+
+export function createDispatchTrendsPresetRange(
+  preset: DispatchTrendsPreset,
+  now: Date | number = Date.now(),
+): DispatchTrendsRange {
+  const endMs = typeof now === 'number' ? now : now.getTime()
+  const safeEndMs = Number.isFinite(endMs) ? endMs : Date.now()
+  const startMs = safeEndMs - DISPATCH_TRENDS_PRESET_DURATIONS_MS[preset]
+
+  return {
+    dateStart: new Date(startMs).toISOString(),
+    dateEnd: new Date(safeEndMs).toISOString(),
+  }
+}
+
+export function clampDispatchTrendsWindowToRetention(
+  viewStart: number,
+  viewEnd: number,
+  nowMs: number = Date.now(),
+  minSpanMs: number = DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+): DispatchTrendsViewportWindow {
+  const minAllowed = nowMs - DISPATCH_TRENDS_RETENTION_MS
+  const safeMinSpan = Math.min(DISPATCH_TRENDS_RETENTION_MS, Math.max(1, minSpanMs))
+
+  if (!Number.isFinite(viewStart) || !Number.isFinite(viewEnd)) {
+    return {
+      viewStart: Math.max(minAllowed, nowMs - DISPATCH_TRENDS_PRESET_DURATIONS_MS['1h']),
+      viewEnd: nowMs,
+    }
+  }
+
+  let start = Math.min(nowMs, Math.max(minAllowed, Math.min(viewStart, viewEnd)))
+  let end = Math.min(nowMs, Math.max(minAllowed, Math.max(viewStart, viewEnd)))
+
+  if (end - start < safeMinSpan) {
+    end = Math.min(nowMs, start + safeMinSpan)
+    if (end - start < safeMinSpan) {
+      start = Math.max(minAllowed, end - safeMinSpan)
+    }
+  }
+
+  return {
+    viewStart: Math.round(start),
+    viewEnd: Math.round(end),
+  }
+}
+
+export function computeDispatchTrendsOverscanWindow(
+  viewStart: number,
+  viewEnd: number,
+  nowMs: number = Date.now(),
+  overscanRatio: number = DISPATCH_TRENDS_OVERSCAN_RATIO,
+): DispatchTrendsOverscanWindow {
+  const clamped = clampDispatchTrendsWindowToRetention(viewStart, viewEnd, nowMs)
+  const minAllowed = nowMs - DISPATCH_TRENDS_RETENTION_MS
+  const viewSpan = Math.max(DISPATCH_TRENDS_MIN_VIEW_SPAN_MS, clamped.viewEnd - clamped.viewStart)
+  const safeRatio = Number.isFinite(overscanRatio) && overscanRatio >= 0 ? overscanRatio : 0
+  const overscanMs = Math.round(viewSpan * safeRatio)
+  const fetchStart = Math.max(minAllowed, clamped.viewStart - overscanMs)
+  const fetchEnd = Math.min(nowMs, clamped.viewEnd + overscanMs)
+
+  return {
+    fetchStart,
+    fetchEnd,
+    dateStart: new Date(fetchStart).toISOString(),
+    dateEnd: new Date(fetchEnd).toISOString(),
+  }
 }
 
 export function createDispatchTrendsDefaultRange(now: Date = new Date()): DispatchTrendsRange {
