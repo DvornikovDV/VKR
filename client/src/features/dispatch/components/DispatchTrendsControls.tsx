@@ -72,18 +72,25 @@ export function DispatchTrendsControls({
   )
   const [startDraft, setStartDraft] = useState(committedStartText)
   const [endDraft, setEndDraft] = useState(committedEndText)
-  const [draftSyncVersion, setDraftSyncVersion] = useState(0)
+  const [hasEditedRangeDraft, setHasEditedRangeDraft] = useState(false)
+  const edgeIdRef = useRef(filter.edgeId)
   const startInputRef = useRef<HTMLInputElement | null>(null)
   const endInputRef = useRef<HTMLInputElement | null>(null)
   const presetsGroupRef = useRef<HTMLDivElement | null>(null)
 
   useEffect(() => {
-    setStartDraft(committedStartText)
-  }, [committedStartText, filter.edgeId, draftSyncVersion])
+    if (!hasEditedRangeDraft) {
+      setStartDraft(committedStartText)
+      setEndDraft(committedEndText)
+    }
+  }, [committedEndText, committedStartText, hasEditedRangeDraft])
 
   useEffect(() => {
-    setEndDraft(committedEndText)
-  }, [committedEndText, filter.edgeId, draftSyncVersion])
+    if (edgeIdRef.current !== filter.edgeId) {
+      edgeIdRef.current = filter.edgeId
+      setHasEditedRangeDraft(false)
+    }
+  }, [filter.edgeId])
 
   const isRangeDraftDirty =
     startDraft.trim() !== committedStartText || endDraft.trim() !== committedEndText
@@ -91,13 +98,20 @@ export function DispatchTrendsControls({
 
   function commitRangeDraft() {
     if (onCommitRange(startDraft, endDraft)) {
-      setDraftSyncVersion((version) => version + 1)
+      setHasEditedRangeDraft(false)
     }
   }
 
   function handlePresetSelect(preset: DispatchTrendsPreset) {
     onSelectPreset(preset)
-    setDraftSyncVersion((version) => version + 1)
+    setHasEditedRangeDraft(false)
+  }
+
+  function handleFollowLiveToggle() {
+    if (!followLive) {
+      setHasEditedRangeDraft(false)
+    }
+    onToggleFollowLive()
   }
 
   function handleMetricChange(value: string) {
@@ -133,7 +147,7 @@ export function DispatchTrendsControls({
     ) {
       return
     }
-    if (!isRangeDraftDirty) {
+    if (!hasEditedRangeDraft || !isRangeDraftDirty) {
       return
     }
     commitRangeDraft()
@@ -185,6 +199,7 @@ export function DispatchTrendsControls({
           value={startDraft}
           onChange={(event) => {
             setStartDraft(event.target.value)
+            setHasEditedRangeDraft(true)
             onClearRangeError?.()
           }}
           onKeyDown={handleRangeKeyDown}
@@ -204,6 +219,7 @@ export function DispatchTrendsControls({
           value={endDraft}
           onChange={(event) => {
             setEndDraft(event.target.value)
+            setHasEditedRangeDraft(true)
             onClearRangeError?.()
           }}
           onKeyDown={handleRangeKeyDown}
@@ -276,7 +292,7 @@ export function DispatchTrendsControls({
         type="button"
         aria-pressed={followLive}
         disabled={!canFollowLive || isCatalogLoading}
-        onClick={onToggleFollowLive}
+        onClick={handleFollowLiveToggle}
         className="min-h-9 rounded border border-[#334155] px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50"
       >
         Follow Live

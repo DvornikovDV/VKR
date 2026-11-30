@@ -24,6 +24,7 @@ import {
   type DispatchTrendsViewportWindow,
 } from '@/features/dispatch/model/trends'
 import {
+  isViewportAnchoredToLiveEdge,
   resolveFollowLiveIntervalMs,
   shouldReloadTrendsWindow,
   sliceSeriesToVisibleWindow,
@@ -296,9 +297,61 @@ export function useDispatchTrendsViewport({
     mountedRef.current = true
     return () => {
       mountedRef.current = false
+      followLiveRef.current = false
       cancelPendingOperations()
     }
   }, [cancelPendingOperations])
+
+  useEffect(() => {
+    if (!followLive || !seriesContextKey) {
+      return
+    }
+
+    function handleVisibilityChange() {
+      if (document.visibilityState === 'hidden') {
+        if (liveTimerRef.current !== null) {
+          clearTimeout(liveTimerRef.current)
+          liveTimerRef.current = null
+        }
+        abortControllerRef.current?.abort()
+        abortControllerRef.current = null
+        return
+      }
+
+      if (document.visibilityState !== 'visible' || !followLiveRef.current) {
+        return
+      }
+
+      const currentWindow = viewportWindowRef.current
+      const spanMs = currentWindow.viewEnd - currentWindow.viewStart
+      const nowMs = nowRef.current()
+      const nextWindow = { viewStart: nowMs - spanMs, viewEnd: nowMs }
+      viewportWindowRef.current = nextWindow
+      setViewportWindow(nextWindow)
+      const nextFilter = {
+        ...filterRef.current,
+        dateStart: new Date(nextWindow.viewStart).toISOString(),
+        dateEnd: new Date(nowMs).toISOString(),
+      }
+      filterRef.current = nextFilter
+      setFilter(nextFilter)
+
+      if (isValidMaxPoints(nextFilter.maxPoints)) {
+        void executeFetchRef.current?.(nextWindow, nextFilter.maxPoints, nextFilter, nowMs)
+      } else {
+        scheduleLiveTick(spanMs)
+      }
+    }
+
+    document.addEventListener('visibilitychange', handleVisibilityChange)
+    return () => {
+      document.removeEventListener('visibilitychange', handleVisibilityChange)
+      if (liveTimerRef.current !== null) {
+        clearTimeout(liveTimerRef.current)
+        liveTimerRef.current = null
+      }
+    }
+  }, [followLive, scheduleLiveTick, seriesContextKey])
 
   useEffect(() => {
     resetSeriesSession()
@@ -655,6 +708,12 @@ export function useDispatchTrendsViewport({
 
       const nowMs = nowRef.current()
       const clamped = clampDispatchTrendsWindowToRetention(startMs, endMs, nowMs)
+      followLiveRef.current = false
+      setFollowLive(false)
+      if (liveTimerRef.current !== null) {
+        clearTimeout(liveTimerRef.current)
+        liveTimerRef.current = null
+      }
       const nextFilter: DispatchTrendsFilter = {
         ...filterRef.current,
         edgeId,
@@ -689,6 +748,18 @@ export function useDispatchTrendsViewport({
 
   const handleViewportXChange = useCallback(
     (nextWindow: DispatchTrendsViewportWindow) => {
+      const currentWindow = viewportWindowRef.current
+      if (
+        followLiveRef.current &&
+        !isViewportAnchoredToLiveEdge({ nextWindow, currentWindow, nowMs: nowRef.current() })
+      ) {
+        followLiveRef.current = false
+        setFollowLive(false)
+        if (liveTimerRef.current !== null) {
+          clearTimeout(liveTimerRef.current)
+          liveTimerRef.current = null
+        }
+      }
       const nextFilter: DispatchTrendsFilter = {
         ...filterRef.current,
         edgeId,
@@ -760,7 +831,9 @@ export function useDispatchTrendsViewport({
     const nextFilter = { ...filterRef.current, dateStart: new Date(nextWindow.viewStart).toISOString(), dateEnd: new Date(nowMs).toISOString() }
     filterRef.current = nextFilter
     setFilter(nextFilter)
-    void executeFetch(nextWindow, nextFilter.maxPoints, nextFilter, nowMs)
+    if (document.visibilityState !== 'hidden') {
+      void executeFetch(nextWindow, nextFilter.maxPoints, nextFilter, nowMs)
+    }
   }, [executeFetch])
 
   const displayProjection = useMemo(

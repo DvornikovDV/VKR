@@ -852,6 +852,41 @@ describe('DispatchTrendsTab Follow Live polling', () => {
     vi.mocked(getTelemetryHistory).mockReset()
   })
 
+  async function prepareFollowLive(
+    workspaceContext = createWorkspaceContext('edge-1'),
+  ) {
+    vi.mocked(getEdgeServerCatalog).mockResolvedValue({
+      edgeServerId: workspaceContext.selection.edgeId ?? 'edge-1',
+      telemetry: [
+        { deviceId: 'pump-1', metric: 'temperature', valueType: 'number', label: 'Pump temperature' },
+        { deviceId: 'pump-1', metric: 'pressure', valueType: 'number', label: 'Pump pressure' },
+      ],
+      commands: [],
+    })
+    vi.mocked(getTelemetryHistory).mockResolvedValue(
+      createHistoryResponse(workspaceContext.selection.edgeId ?? 'edge-1', 'pump-1', 'temperature'),
+    )
+    const rendered = render(<DispatchTrendsTab workspaceContext={workspaceContext} />)
+    const metricSelect = await screen.findByRole('combobox', { name: 'Числовая метрика телеметрии' })
+    await waitFor(() => expect(metricSelect).toBeEnabled())
+    await userEvent.selectOptions(
+      metricSelect,
+      'pump-1:temperature',
+    )
+    await userEvent.click(screen.getByTestId('dispatch-trends-refresh'))
+    await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByRole('button', { name: '15m' }))
+    await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(2))
+    vi.useFakeTimers()
+    const toggle = screen.getByRole('button', { name: 'Follow Live' })
+    await act(async () => {
+      fireEvent.click(toggle)
+      await Promise.resolve()
+    })
+    expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
+    return { ...rendered, toggle }
+  }
+
   it('waits for each live request to settle, preserves manual Y bounds, and retries a non-abort error', async () => {
     vi.mocked(getEdgeServerCatalog).mockResolvedValue({ edgeServerId: 'edge-1', telemetry: [{ deviceId: 'pump-1', metric: 'temperature', valueType: 'number', label: 'Pump temperature' }], commands: [] })
     const deferred = createDeferred<TelemetryHistoryResponse>()
@@ -899,4 +934,245 @@ describe('DispatchTrendsTab Follow Live polling', () => {
       expect(yAxis.textContent).toBe(manualYAxisText)
     } finally { vi.useRealTimers() }
   }, 20_000)
+
+  it('protects edited range drafts, avoids committing an unedited blur after a live tick, resets drafts on Follow Live, and recovers polling after invalid maxPoints', async () => {
+    vi.mocked(getEdgeServerCatalog).mockResolvedValue({ edgeServerId: 'edge-1', telemetry: [{ deviceId: 'pump-1', metric: 'temperature', valueType: 'number', label: 'Pump temperature' }], commands: [] })
+    vi.mocked(getTelemetryHistory).mockResolvedValue(createHistoryResponse('edge-1', 'pump-1', 'temperature'))
+    render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
+    await waitFor(() => expect(screen.getByRole('combobox')).toBeEnabled())
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Числовая метрика телеметрии' }), 'pump-1:temperature')
+    await userEvent.click(screen.getByTestId('dispatch-trends-refresh'))
+    await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByRole('button', { name: '15m' }))
+    await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(2))
+    vi.useFakeTimers()
+    try {
+      const toggle = screen.getByRole('button', { name: 'Follow Live' })
+      await act(async () => { fireEvent.click(toggle); await Promise.resolve() })
+      const startInput = screen.getByRole('textbox', { name: 'Дата начала' })
+      const beforeTick = startInput.getAttribute('value') ?? (startInput as HTMLInputElement).value
+      fireEvent.focus(startInput)
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
+      fireEvent.blur(startInput)
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
+      expect((startInput as HTMLInputElement).value).not.toBe(beforeTick)
+
+      fireEvent.focus(startInput)
+      fireEvent.change(startInput, { target: { value: '2026-01-01 00:00:00' } })
+      const editedDraft = (startInput as HTMLInputElement).value
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(5)
+      expect((startInput as HTMLInputElement).value).toBe(editedDraft)
+
+      fireEvent.click(toggle)
+      fireEvent.click(toggle)
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(6)
+      expect((startInput as HTMLInputElement).value).not.toBe(editedDraft)
+
+      const maxPoints = screen.getByRole('spinbutton', { name: 'Максимум точек' })
+      fireEvent.change(maxPoints, { target: { value: '0' } })
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(6)
+      fireEvent.change(maxPoints, { target: { value: '300' } })
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(7)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('pauses polling while hidden without toggling Follow Live and catches up immediately when visible', async () => {
+    const { unmount, toggle } = await prepareFollowLive()
+    const originalDescriptor = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    const liveRequest = createDeferred<TelemetryHistoryResponse>()
+    let liveSignal: AbortSignal | undefined
+    try {
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      fireEvent(document, new Event('visibilitychange'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
+      expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      fireEvent(document, new Event('visibilitychange'))
+      await act(async () => { await Promise.resolve() })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
+
+      vi.mocked(getTelemetryHistory).mockImplementationOnce((_params, options) => {
+        liveSignal = options?.signal
+        return liveRequest.promise
+      })
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(5)
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      fireEvent(document, new Event('visibilitychange'))
+      expect(liveSignal?.aborted).toBe(true)
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(5)
+      expect(toggle).toHaveAttribute('aria-pressed', 'true')
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      fireEvent(document, new Event('visibilitychange'))
+      await act(async () => { await Promise.resolve() })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(6)
+      expect(toggle).toHaveAttribute('aria-pressed', 'true')
+    } finally {
+      liveRequest.reject(new DOMException('Aborted', 'AbortError'))
+      unmount()
+      if (originalDescriptor) Object.defineProperty(document, 'visibilityState', originalDescriptor)
+      else Reflect.deleteProperty(document, 'visibilityState')
+      vi.useRealTimers()
+    }
+  })
+
+  it('auto-pauses Follow Live after historical pan and Shift + Drag navigation', async () => {
+    const { toggle } = await prepareFollowLive()
+    try {
+      const plotArea = screen.getByTestId('dispatch-trends-plot-area')
+      vi.spyOn(plotArea, 'getBoundingClientRect').mockReturnValue({
+        left: 0, top: 0, width: 400, height: 200, right: 400, bottom: 200, x: 0, y: 0,
+        toJSON: () => ({}),
+      })
+      fireEvent.pointerDown(plotArea, { button: 0, clientX: 20, clientY: 100 })
+      fireEvent.pointerMove(plotArea, { clientX: 180, clientY: 100 })
+      fireEvent.pointerUp(plotArea, { clientX: 180, clientY: 100 })
+      await act(async () => { await vi.advanceTimersByTimeAsync(40) })
+      expect(toggle).toHaveAttribute('aria-pressed', 'false')
+
+      await act(async () => { fireEvent.click(toggle); await Promise.resolve() })
+      const refreshedPlot = screen.getByTestId('dispatch-trends-plot-area')
+      fireEvent.pointerDown(refreshedPlot, { button: 0, shiftKey: true, clientX: 40, clientY: 100 })
+      fireEvent.pointerMove(refreshedPlot, { shiftKey: true, clientX: 260, clientY: 100 })
+      fireEvent.pointerUp(refreshedPlot, { shiftKey: true, clientX: 260, clientY: 100 })
+      expect(toggle).toHaveAttribute('aria-pressed', 'false')
+
+      await act(async () => { fireEvent.click(toggle); await Promise.resolve() })
+      const zoomPlot = screen.getByTestId('dispatch-trends-plot-area')
+      fireEvent.wheel(zoomPlot, { ctrlKey: true, deltaY: -100, deltaX: 0, deltaMode: 0, clientX: 200 })
+      await act(async () => { await vi.advanceTimersByTimeAsync(40) })
+      expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('auto-pauses on an explicit Start / End commit', async () => {
+    const { toggle } = await prepareFollowLive()
+    try {
+      const startInput = screen.getByRole('textbox', { name: 'Дата начала' })
+      fireEvent.change(startInput, { target: { value: '2026-05-13 08:00:00' } })
+      fireEvent.blur(startInput)
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
+      expect(getTelemetryHistory.mock.calls[3][1]?.signal?.aborted).toBe(false)
+      expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('resets an edited range draft when the selected Edge changes', async () => {
+    const { rerender } = await prepareFollowLive()
+    try {
+      const startInput = screen.getByRole('textbox', { name: 'Дата начала' }) as HTMLInputElement
+      fireEvent.change(startInput, { target: { value: '2026-01-01 00:00:00' } })
+      const editedDraft = startInput.value
+      rerender(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-2')} />)
+      expect(startInput.value).not.toBe(editedDraft)
+    } finally {
+      vi.useRealTimers()
+    }
+  })
+
+  it('aborts live requests and removes visibility listeners on Edge/metric change and unmount', async () => {
+    const addListener = vi.spyOn(document, 'addEventListener')
+    const removeListener = vi.spyOn(document, 'removeEventListener')
+    const liveRequest = createDeferred<TelemetryHistoryResponse>()
+    let liveSignal: AbortSignal | undefined
+    vi.mocked(getEdgeServerCatalog).mockImplementation(async (edgeId: string) => ({
+      edgeServerId: edgeId,
+      telemetry: [
+        { deviceId: 'pump-1', metric: 'temperature', valueType: 'number', label: 'Temperature' },
+        { deviceId: 'pump-2', metric: 'pressure', valueType: 'number', label: 'Pressure' },
+      ],
+      commands: [],
+    }))
+    vi.mocked(getTelemetryHistory)
+      .mockResolvedValueOnce(createHistoryResponse('edge-1', 'pump-1', 'temperature'))
+      .mockResolvedValueOnce(createHistoryResponse('edge-1', 'pump-1', 'temperature'))
+      .mockImplementationOnce((_params, options) => {
+        liveSignal = options?.signal
+        return liveRequest.promise
+      })
+    const { rerender, unmount } = render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Числовая метрика телеметрии' }), 'pump-1:temperature')
+    await userEvent.click(screen.getByTestId('dispatch-trends-refresh'))
+    await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(1))
+    await userEvent.click(screen.getByRole('button', { name: '15m' }))
+    await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(2))
+    vi.useFakeTimers()
+    try {
+      const toggle = screen.getByRole('button', { name: 'Follow Live' })
+      fireEvent.click(toggle)
+      expect(liveSignal?.aborted).toBe(false)
+      expect(addListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+
+      rerender(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-2')} />)
+      expect(liveSignal?.aborted).toBe(true)
+      expect(screen.getByRole('button', { name: 'Follow Live' })).toHaveAttribute('aria-pressed', 'false')
+      expect(removeListener).toHaveBeenCalledWith('visibilitychange', expect.any(Function))
+      const removedBeforeUnmount = removeListener.mock.calls.filter(([type]) => type === 'visibilitychange').length
+
+      liveRequest.reject(new DOMException('Aborted', 'AbortError'))
+      await act(async () => { await Promise.resolve() })
+      unmount()
+      expect(removeListener.mock.calls.filter(([type]) => type === 'visibilitychange').length)
+        .toBeGreaterThanOrEqual(removedBeforeUnmount)
+    } finally {
+      vi.useRealTimers()
+      addListener.mockRestore()
+      removeListener.mockRestore()
+    }
+  })
+
+  it('aborts the active request and resets Follow Live when the selected device/metric changes', async () => {
+    const { toggle } = await prepareFollowLive()
+    const liveRequest = createDeferred<TelemetryHistoryResponse>()
+    let liveSignal: AbortSignal | undefined
+    vi.mocked(getTelemetryHistory).mockImplementationOnce((_params, options) => {
+      liveSignal = options?.signal
+      return liveRequest.promise
+    })
+    try {
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
+      fireEvent.change(screen.getByRole('combobox', { name: 'Числовая метрика телеметрии' }), {
+        target: { value: 'pump-1:pressure' },
+      })
+      expect(liveSignal?.aborted).toBe(true)
+      expect(toggle).toHaveAttribute('aria-pressed', 'false')
+    } finally {
+      liveRequest.reject(new DOMException('Aborted', 'AbortError'))
+      vi.useRealTimers()
+    }
+  })
+
+  it('clears the live timer and removes its visibility listener on unmount', async () => {
+    const addListener = vi.spyOn(document, 'addEventListener')
+    const removeListener = vi.spyOn(document, 'removeEventListener')
+    const { unmount } = await prepareFollowLive()
+    try {
+      const added = addListener.mock.calls.find(([type]) => type === 'visibilitychange')
+      expect(added).toBeDefined()
+      const callCount = vi.mocked(getTelemetryHistory).mock.calls.length
+      unmount()
+      expect(removeListener).toHaveBeenCalledWith('visibilitychange', added?.[1])
+      await act(async () => { await vi.advanceTimersByTimeAsync(60_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(callCount)
+    } finally {
+      vi.useRealTimers()
+      addListener.mockRestore()
+      removeListener.mockRestore()
+    }
+  })
 })
