@@ -845,3 +845,58 @@ describe('DispatchTrendsTab', () => {
     expect(yAxis).toHaveTextContent('600')
   })
 })
+
+describe('DispatchTrendsTab Follow Live polling', () => {
+  beforeEach(() => {
+    vi.mocked(getEdgeServerCatalog).mockReset()
+    vi.mocked(getTelemetryHistory).mockReset()
+  })
+
+  it('waits for each live request to settle, preserves manual Y bounds, and retries a non-abort error', async () => {
+    vi.mocked(getEdgeServerCatalog).mockResolvedValue({ edgeServerId: 'edge-1', telemetry: [{ deviceId: 'pump-1', metric: 'temperature', valueType: 'number', label: 'Pump temperature' }], commands: [] })
+    const deferred = createDeferred<TelemetryHistoryResponse>()
+    vi.mocked(getTelemetryHistory).mockResolvedValueOnce(createHistoryResponse('edge-1', 'pump-1', 'temperature'))
+      .mockResolvedValueOnce(createHistoryResponse('edge-1', 'pump-1', 'temperature'))
+      .mockImplementationOnce(() => deferred.promise)
+      .mockRejectedValueOnce(new Error('temporary live failure'))
+      .mockResolvedValue(createHistoryResponse('edge-1', 'pump-1', 'temperature'))
+    render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
+    const followLiveToggle = await screen.findByRole('button', { name: 'Follow Live' })
+    expect(followLiveToggle).toHaveAttribute('aria-pressed', 'false')
+    expect(followLiveToggle).toBeDisabled()
+    await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Числовая метрика телеметрии' }), 'pump-1:temperature')
+    await userEvent.click(screen.getByRole('button', { name: 'Обновить тренды' }))
+    await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(1))
+    const chart = screen.getByTestId('dispatch-trends-chart')
+    fireEvent.change(within(chart).getByRole('slider', { name: 'Y scale' }), { target: { value: '1' } })
+    await userEvent.click(screen.getByRole('button', { name: '15m' }))
+    await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(2))
+    expect(followLiveToggle).toBeEnabled()
+    const yAxis = within(chart).getByTestId('dispatch-trends-y-axis')
+    const manualYAxisText = yAxis.textContent
+    expect(manualYAxisText).toBeTruthy()
+
+    vi.useFakeTimers()
+    try {
+      fireEvent.click(screen.getByRole('button', { name: /Follow Live/i }))
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
+      expect(within(chart).getByText('Manual')).toBeInTheDocument()
+      expect(yAxis.textContent).toBe(manualYAxisText)
+      expect(screen.getByTestId('dispatch-trends-chart')).toBeInTheDocument()
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
+      const liveResponse = createHistoryResponse('edge-1', 'pump-1', 'temperature')
+      liveResponse.series[0] = { ...liveResponse.series[0], min: 100, max: 200, avg: 150, last: 190 }
+      deferred.resolve(liveResponse)
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+      expect(yAxis.textContent).toBe(manualYAxisText)
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
+      expect(within(screen.getByTestId('dispatch-trends-chart')).getByText('Manual')).toBeInTheDocument()
+      expect(yAxis.textContent).toBe(manualYAxisText)
+      await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
+      expect(getTelemetryHistory).toHaveBeenCalledTimes(5)
+      expect(yAxis.textContent).toBe(manualYAxisText)
+    } finally { vi.useRealTimers() }
+  }, 20_000)
+})

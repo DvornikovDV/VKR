@@ -25,6 +25,9 @@ interface DispatchTrendsControlsProps {
   onCommitRange: (startText: string, endText: string) => boolean
   onClearRangeError?: () => void
   onRefresh: () => void
+  followLive: boolean
+  canFollowLive: boolean
+  onToggleFollowLive: () => void
 }
 
 const segmentedGroupClassName =
@@ -54,6 +57,9 @@ export function DispatchTrendsControls({
   onCommitRange,
   onClearRangeError,
   onRefresh,
+  followLive,
+  canFollowLive,
+  onToggleFollowLive,
 }: DispatchTrendsControlsProps) {
   const metricValue = toMetricValue(filter)
   const committedStartText = useMemo(
@@ -265,6 +271,16 @@ export function DispatchTrendsControls({
           </div>
         </fieldset>
       </div>
+
+      <button
+        type="button"
+        aria-pressed={followLive}
+        disabled={!canFollowLive || isCatalogLoading}
+        onClick={onToggleFollowLive}
+        className="min-h-9 rounded border border-[#334155] px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+      >
+        Follow Live
+      </button>
 
       <div className="flex min-w-0 flex-col justify-end gap-1 lg:col-start-4 lg:row-start-2 xl:col-start-6 xl:row-start-1">
         <button

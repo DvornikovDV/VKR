@@ -109,6 +109,9 @@ export function DispatchTrendsTab({
 
   const {
     filter,
+    followLive,
+    canFollowLive,
+    handleFollowLiveToggle,
     viewportWindow,
     activePreset,
     yScaleMode,
@@ -159,6 +162,9 @@ export function DispatchTrendsTab({
         onCommitRange={handleCommitRange}
         onClearRangeError={handleClearRangeError}
         onRefresh={handleRefresh}
+        followLive={followLive}
+        canFollowLive={canFollowLive}
+        onToggleFollowLive={handleFollowLiveToggle}
       />
 
       {boundedError ? (

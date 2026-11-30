@@ -24,6 +24,7 @@ import {
   type DispatchTrendsViewportWindow,
 } from '@/features/dispatch/model/trends'
 import {
+  resolveFollowLiveIntervalMs,
   shouldReloadTrendsWindow,
   sliceSeriesToVisibleWindow,
   type DispatchTrendsYBounds,
@@ -50,6 +51,9 @@ export interface UseDispatchTrendsViewportOptions {
 }
 
 export interface UseDispatchTrendsViewportResult {
+  followLive: boolean
+  canFollowLive: boolean
+  handleFollowLiveToggle: () => void
   filter: DispatchTrendsFilter
   viewportWindow: DispatchTrendsViewportWindow
   activePreset: DispatchTrendsPreset | null
@@ -205,9 +209,13 @@ export function useDispatchTrendsViewport({
   const [isReloading, setIsReloading] = useState(false)
   const [historyError, setHistoryError] = useState<string | null>(null)
   const [projection, setProjection] = useState<DispatchTrendsProjection | null>(null)
+  const [followLive, setFollowLive] = useState(false)
 
   const mountedRef = useRef(true)
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const liveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
+  const followLiveRef = useRef(false)
+  const executeFetchRef = useRef<((window: DispatchTrendsViewportWindow, max: number, filter: DispatchTrendsFilter, now?: number) => Promise<void>) | null>(null)
   const abortControllerRef = useRef<AbortController | null>(null)
   const inFlightMaxPointsRef = useRef<number | null>(null)
   const historyRequestIdRef = useRef(0)
@@ -242,11 +250,35 @@ export function useDispatchTrendsViewport({
       abortControllerRef.current.abort()
       abortControllerRef.current = null
     }
+    if (liveTimerRef.current !== null) {
+      clearTimeout(liveTimerRef.current)
+      liveTimerRef.current = null
+    }
     inFlightMaxPointsRef.current = null
+  }, [])
+
+  const scheduleLiveTick = useCallback((spanMs: number) => {
+    if (liveTimerRef.current !== null) clearTimeout(liveTimerRef.current)
+    liveTimerRef.current = setTimeout(() => {
+      liveTimerRef.current = null
+      if (!followLiveRef.current || document.visibilityState === 'hidden') return
+      const nowMs = nowRef.current()
+      const nextWindow = { viewStart: nowMs - spanMs, viewEnd: nowMs }
+      viewportWindowRef.current = nextWindow
+      setViewportWindow(nextWindow)
+      const nextFilter = { ...filterRef.current, dateStart: new Date(nextWindow.viewStart).toISOString(), dateEnd: new Date(nowMs).toISOString() }
+      filterRef.current = nextFilter
+      setFilter(nextFilter)
+      if (isValidMaxPoints(nextFilter.maxPoints)) {
+        void executeFetchRef.current?.(nextWindow, nextFilter.maxPoints, nextFilter, nowMs)
+      } else scheduleLiveTick(spanMs)
+    }, resolveFollowLiveIntervalMs(spanMs))
   }, [])
 
   const resetSeriesSession = useCallback(() => {
     cancelPendingOperations()
+    followLiveRef.current = false
+    setFollowLive(false)
     historyRequestIdRef.current += 1
     activeGuardRef.current = null
     loadedBufferRef.current = null
@@ -431,9 +463,19 @@ export function useDispatchTrendsViewport({
         if (projectionRef.current === null) {
           setHistoryState('error')
         }
+      } finally {
+        if (
+          mountedRef.current &&
+          followLiveRef.current &&
+          !controller.signal.aborted &&
+          isDispatchTrendsRequestCurrent(activeGuardRef.current, requestGuard)
+        ) {
+          const activeSpan = viewportWindowRef.current.viewEnd - viewportWindowRef.current.viewStart
+          scheduleLiveTick(activeSpan)
+        }
       }
     },
-    [cancelPendingOperations],
+    [cancelPendingOperations, scheduleLiveTick],
   )
 
   const scheduleBackgroundReload = useCallback(
@@ -449,6 +491,8 @@ export function useDispatchTrendsViewport({
     },
     [executeFetch],
   )
+
+  executeFetchRef.current = executeFetch
 
   const syncBackgroundReload = useCallback(
     (
@@ -660,8 +704,29 @@ export function useDispatchTrendsViewport({
       setViewportWindow(nextWindow)
 
       syncBackgroundReload(nextWindow, nextFilter, false)
+      if (followLiveRef.current) {
+        const loadedSeries = projectionRef.current?.response.series ?? []
+        const visibleCount = sliceSeriesToVisibleWindow(
+          loadedSeries,
+          nextWindow.viewStart,
+          nextWindow.viewEnd,
+        ).length
+        const needsReload = shouldReloadTrendsWindow({
+          viewStart: nextWindow.viewStart,
+          viewEnd: nextWindow.viewEnd,
+          loadedStart: loadedBufferRef.current?.start ?? null,
+          loadedEnd: loadedBufferRef.current?.end ?? null,
+          loadedMaxPoints: loadedBufferRef.current?.maxPoints ?? null,
+          activeMaxPoints: nextFilter.maxPoints,
+          loadedSeries,
+          visibleCount,
+        })
+        if (!needsReload) {
+          scheduleLiveTick(nextWindow.viewEnd - nextWindow.viewStart)
+        }
+      }
     },
-    [edgeId, syncBackgroundReload, updateRangeInputError],
+    [edgeId, scheduleLiveTick, syncBackgroundReload, updateRangeInputError],
   )
 
   const handleYScaleChange = useCallback(
@@ -679,6 +744,25 @@ export function useDispatchTrendsViewport({
     void executeFetch(viewportWindowRef.current, filterRef.current.maxPoints, filterRef.current)
   }, [executeFetch, validationMessage])
 
+  const handleFollowLiveToggle = useCallback(() => {
+    const next = !followLiveRef.current
+    followLiveRef.current = next
+    setFollowLive(next)
+    if (liveTimerRef.current !== null) clearTimeout(liveTimerRef.current)
+    liveTimerRef.current = null
+    if (!next) return
+    const current = viewportWindowRef.current
+    const spanMs = current.viewEnd - current.viewStart
+    const nowMs = nowRef.current()
+    const nextWindow = { viewStart: nowMs - spanMs, viewEnd: nowMs }
+    viewportWindowRef.current = nextWindow
+    setViewportWindow(nextWindow)
+    const nextFilter = { ...filterRef.current, dateStart: new Date(nextWindow.viewStart).toISOString(), dateEnd: new Date(nowMs).toISOString() }
+    filterRef.current = nextFilter
+    setFilter(nextFilter)
+    void executeFetch(nextWindow, nextFilter.maxPoints, nextFilter, nowMs)
+  }, [executeFetch])
+
   const displayProjection = useMemo(
     () =>
       projection
@@ -691,6 +775,9 @@ export function useDispatchTrendsViewport({
   )
 
   return {
+    followLive,
+    canFollowLive: canQueryContext && Boolean(filter.deviceId && filter.metric),
+    handleFollowLiveToggle,
     filter,
     viewportWindow,
     activePreset,
