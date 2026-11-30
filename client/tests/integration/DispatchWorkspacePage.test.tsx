@@ -1,4 +1,4 @@
-import { act, screen, waitFor, within } from '@testing-library/react'
+import { act, fireEvent, screen, waitFor, within } from '@testing-library/react'
 import userEvent from '@testing-library/user-event'
 import { http, HttpResponse } from 'msw'
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
@@ -11,6 +11,7 @@ import {
 import { useAuthStore } from '@/shared/store/useAuthStore'
 import * as diagramsApi from '@/shared/api/diagrams'
 import * as telemetryHistoryApi from '@/shared/api/telemetryHistory'
+import * as dispatchWorkspaceContextHook from '@/features/dispatch/hooks/useDispatchWorkspaceContext'
 import { ackAlarmIncident, listAlarmIncidents } from '@/shared/api/alarmIncidents'
 import { listCommandAudit } from '@/shared/api/commands'
 import {
@@ -1239,6 +1240,173 @@ describe('DispatchWorkspacePage routing', () => {
     expect(getDashboardDiagramByIdSpy).not.toHaveBeenCalled()
     expect(diagramDocumentRequests).toEqual([])
     expect(catalogRequestEdgeIds).toEqual(['edge-visual-1', 'edge-visual-2'])
+  })
+
+  it('polls Dispatch Trends through MSW sequentially, pauses with visibility and pan, and aborts stale Edge history without Dashboard runtime context', async () => {
+    const originalVisibility = Object.getOwnPropertyDescriptor(document, 'visibilityState')
+    const historyRequests: string[] = []
+    const historySignals: AbortSignal[] = []
+    const firstLiveRequest = createDeferred<void>()
+    let heldLiveRequest = firstLiveRequest
+    let holdNextHistoryRequest = false
+    let activeHistoryRequests = 0
+    let maximumActiveHistoryRequests = 0
+    const getDashboardDiagramByIdSpy = vi.spyOn(diagramsApi, 'getDashboardDiagramById')
+    const workspaceContextSpy = vi.spyOn(dispatchWorkspaceContextHook, 'useDispatchWorkspaceContext')
+    const getTelemetryHistory = telemetryHistoryApi.getTelemetryHistory
+    vi.spyOn(telemetryHistoryApi, 'getTelemetryHistory').mockImplementation((...args) => {
+      if (args[1]?.signal) historySignals.push(args[1].signal)
+      return getTelemetryHistory(...args)
+    })
+    const trendsCatalogsByEdgeId = {
+      'edge-visual-1': dispatchWorkspaceTrendsCatalog,
+      'edge-visual-2': {
+        ...dashboardVisualCatalog,
+        edgeServerId: 'edge-visual-2',
+        telemetry: [
+          { deviceId: 'boiler-2', metric: 'pressure', valueType: 'number' as const, label: 'Backup pressure' },
+        ],
+      },
+    }
+
+    setupDispatchWorkspaceRestFixtures({
+      dashboard: {
+        ...createDashboardVisualRestFixtures(),
+        trustedEdges: [
+          { _id: 'edge-visual-1', name: 'Visual Edge', lifecycleState: 'Active', availability: { online: true, lastSeenAt: '2026-04-24T08:14:30.000Z' } },
+          { _id: 'edge-visual-2', name: 'Backup Visual Edge', lifecycleState: 'Active', availability: { online: true, lastSeenAt: '2026-04-24T08:15:30.000Z' } },
+        ],
+        bindingProfilesByDiagramId: {
+          [dashboardVisualDiagram._id]: [
+            dashboardVisualBindingProfile,
+            { ...dashboardVisualBindingProfile, _id: 'binding-visual-2', edgeServerId: 'edge-visual-2' },
+          ],
+        },
+      },
+      userEdge: { catalogByEdgeId: trendsCatalogsByEdgeId },
+    })
+    server.use(
+      http.get('/api/edge-servers/:edgeId/catalog', ({ params }) => {
+        const edgeId = String(params.edgeId)
+        return HttpResponse.json({
+          status: 'success',
+          data: trendsCatalogsByEdgeId[edgeId as keyof typeof trendsCatalogsByEdgeId],
+        })
+      }),
+      http.get('/api/telemetry/historic', async ({ request }) => {
+        const url = new URL(request.url)
+        historyRequests.push(url.searchParams.get('edgeId') ?? '')
+        activeHistoryRequests += 1
+        maximumActiveHistoryRequests = Math.max(maximumActiveHistoryRequests, activeHistoryRequests)
+        try {
+          if (holdNextHistoryRequest) {
+            holdNextHistoryRequest = false
+            await Promise.race([
+              heldLiveRequest.promise,
+              new Promise<void>((resolve) => request.signal.addEventListener('abort', () => resolve(), { once: true })),
+            ])
+          }
+          return HttpResponse.json({
+            status: 'success',
+            data: createDispatchTelemetryHistoryResponseFixture({
+              edgeId: url.searchParams.get('edgeId') ?? 'edge-visual-1',
+              deviceId: url.searchParams.get('deviceId') ?? 'boiler-1',
+              metric: url.searchParams.get('metric') ?? 'temperature',
+            }),
+          })
+        } finally {
+          activeHistoryRequests -= 1
+        }
+      }),
+    )
+
+    try {
+      const route = renderDispatchWorkspaceRoute(
+        `/hub/dispatch/trends?diagramId=${dashboardVisualDiagram._id}&edgeId=edge-visual-1`,
+      )
+      const user = userEvent.setup()
+      await waitFor(() => expect(route.router.state.location.pathname).toBe('/hub/dispatch/trends'))
+      const metricSelect = await findComboboxByOptionValue('boiler-1:temperature')
+      await user.selectOptions(metricSelect, 'boiler-1:temperature')
+      await user.click(screen.getByTestId('dispatch-trends-refresh'))
+      await waitFor(() => expect(historyRequests).toHaveLength(1))
+      await user.click(screen.getByRole('button', { name: '15m' }))
+      await waitFor(() => expect(historyRequests).toHaveLength(2))
+
+      vi.useFakeTimers()
+      const flushPromises = async () => {
+        for (let index = 0; index < 12; index += 1) await Promise.resolve()
+      }
+      const followLive = screen.getByRole('button', { name: 'Follow Live' })
+      holdNextHistoryRequest = true
+      fireEvent.click(followLive)
+      await act(async () => { await flushPromises() })
+      expect(historyRequests).toHaveLength(3)
+      const firstLiveSignal = historySignals[2]
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      expect(historyRequests).toHaveLength(3)
+      expect(followLive).toHaveAttribute('aria-pressed', 'true')
+      firstLiveRequest.resolve()
+      await act(async () => { await Promise.resolve(); await Promise.resolve() })
+
+      await act(async () => { await vi.advanceTimersByTimeAsync(4_999) })
+      expect(historyRequests).toHaveLength(3)
+      await act(async () => { await vi.advanceTimersByTimeAsync(1) })
+      await act(async () => { await flushPromises() })
+      expect(historyRequests).toHaveLength(4)
+
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'hidden' })
+      fireEvent(document, new Event('visibilitychange'))
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      expect(historyRequests).toHaveLength(4)
+      expect(followLive).toHaveAttribute('aria-pressed', 'true')
+      Object.defineProperty(document, 'visibilityState', { configurable: true, value: 'visible' })
+      fireEvent(document, new Event('visibilitychange'))
+      await act(async () => { await flushPromises() })
+      expect(historyRequests).toHaveLength(5)
+
+      const plotArea = screen.getByTestId('dispatch-trends-plot-area')
+      vi.spyOn(plotArea, 'getBoundingClientRect').mockReturnValue({
+        left: 0, top: 0, width: 400, height: 200, right: 400, bottom: 200, x: 0, y: 0,
+        toJSON: () => ({}),
+      })
+      fireEvent.pointerDown(plotArea, { button: 0, clientX: 40, clientY: 100 })
+      fireEvent.pointerMove(plotArea, { clientX: 140, clientY: 100 })
+      fireEvent.pointerUp(plotArea, { clientX: 140, clientY: 100 })
+      await act(async () => { await vi.advanceTimersByTimeAsync(40) })
+      expect(followLive).toHaveAttribute('aria-pressed', 'false')
+      await act(async () => { await vi.advanceTimersByTimeAsync(10_000) })
+      expect(historyRequests).toHaveLength(5)
+
+      heldLiveRequest = createDeferred<void>()
+      holdNextHistoryRequest = true
+      fireEvent.click(followLive)
+      await act(async () => { await flushPromises() })
+      expect(historyRequests).toHaveLength(6)
+      const staleSignal = historySignals[5]
+      fireEvent.change(screen.getByRole('combobox', { name: 'Объект' }), { target: { value: 'edge-visual-2' } })
+      await act(async () => { await flushPromises() })
+      expect(route.router.state.location.search).toContain('edgeId=edge-visual-2')
+      expect(screen.getByTestId('dispatch-trends-tab')).toHaveAttribute('data-edge-id', 'edge-visual-2')
+      expect(followLive).toHaveAttribute('aria-pressed', 'false')
+      expect(staleSignal.aborted).toBe(true)
+      expect(firstLiveSignal.aborted).toBe(false)
+      expect(maximumActiveHistoryRequests).toBe(1)
+      expect(dispatchWorkspaceRuntimeHarness.startSession).not.toHaveBeenCalled()
+      expect(getDashboardDiagramByIdSpy).not.toHaveBeenCalled()
+      expect(workspaceContextSpy).toHaveBeenCalledWith(
+        expect.objectContaining({ loadDashboardRuntimeContext: false }),
+      )
+      expect(historyRequests).toEqual([
+        'edge-visual-1', 'edge-visual-1', 'edge-visual-1', 'edge-visual-1', 'edge-visual-1', 'edge-visual-1',
+      ])
+    } finally {
+      firstLiveRequest.resolve()
+      heldLiveRequest.resolve()
+      if (originalVisibility) Object.defineProperty(document, 'visibilityState', originalVisibility)
+      else Reflect.deleteProperty(document, 'visibilityState')
+      vi.useRealTimers()
+    }
   })
 
   it('proves Dispatch Commands route uses selected Edge audit list, refresh, empty state, stale rejection, and no runtime session', async () => {

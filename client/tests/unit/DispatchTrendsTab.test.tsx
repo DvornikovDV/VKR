@@ -1064,7 +1064,7 @@ describe('DispatchTrendsTab Follow Live polling', () => {
       fireEvent.change(startInput, { target: { value: '2026-05-13 08:00:00' } })
       fireEvent.blur(startInput)
       expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
-      expect(getTelemetryHistory.mock.calls[3][1]?.signal?.aborted).toBe(false)
+      expect(vi.mocked(getTelemetryHistory).mock.calls[3][1]?.signal?.aborted).toBe(false)
       expect(toggle).toHaveAttribute('aria-pressed', 'false')
     } finally {
       vi.useRealTimers()
