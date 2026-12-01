@@ -3,7 +3,17 @@
 
 import { useState, type CSSProperties } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { LogOut, Menu, X, LayoutDashboard, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
+import {
+    ChevronDown,
+    ChevronRight,
+    ChevronUp,
+    LayoutDashboard,
+    LogOut,
+    Menu,
+    PanelLeftClose,
+    PanelLeftOpen,
+    X,
+} from 'lucide-react'
 import { clsx } from 'clsx'
 import { useAuthStore } from '@/shared/store/useAuthStore'
 import { ruUiText } from '@/shared/i18n'
@@ -163,7 +173,99 @@ export function AppShell({
                 <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
                     {navItems.map((item) => {
                         if (item.kind === 'group') {
-                            return null
+                            const submenuId = `nav-group-${item.id}`
+                            const isCollapsedActive = item.isActive && !item.isExpanded
+
+                            return (
+                                <div key={item.id} className="space-y-0.5">
+                                    <button
+                                        type="button"
+                                        aria-expanded={item.isExpanded}
+                                        aria-controls={submenuId}
+                                        aria-label={isDesktopCollapsed ? item.label : undefined}
+                                        title={isDesktopCollapsed ? item.label : undefined}
+                                        data-active={isCollapsedActive ? 'true' : undefined}
+                                        onClick={item.onToggle}
+                                        className={clsx(
+                                            'flex w-full items-center rounded-md py-2 text-sm font-medium transition-colors',
+                                            isDesktopCollapsed
+                                                ? 'flex-col justify-center gap-0.5 px-2'
+                                                : 'gap-2.5 px-3',
+                                            isCollapsedActive
+                                                ? 'bg-[var(--color-brand-600)] text-white'
+                                                : item.isActive
+                                                  ? 'bg-[var(--color-surface-300)]/60 text-white hover:bg-[var(--color-surface-400)]'
+                                                  : 'text-[#94a3b8] hover:bg-[var(--color-surface-400)] hover:text-white',
+                                        )}
+                                    >
+                                        <span aria-hidden="true" className="inline-flex shrink-0">
+                                            {item.icon}
+                                        </span>
+                                        {!isDesktopCollapsed && (
+                                            <>
+                                                <span className="truncate">{item.label}</span>
+                                                {item.isExpanded ? (
+                                                    <ChevronDown
+                                                        size={14}
+                                                        aria-hidden="true"
+                                                        className="ml-auto shrink-0"
+                                                    />
+                                                ) : (
+                                                    <ChevronRight
+                                                        size={14}
+                                                        aria-hidden="true"
+                                                        className="ml-auto shrink-0"
+                                                    />
+                                                )}
+                                            </>
+                                        )}
+                                        {isDesktopCollapsed &&
+                                            (item.isExpanded ? (
+                                                <ChevronUp size={12} aria-hidden="true" className="shrink-0" />
+                                            ) : (
+                                                <ChevronDown size={12} aria-hidden="true" className="shrink-0" />
+                                            ))}
+                                    </button>
+
+                                    {item.isExpanded && (
+                                        <div
+                                            id={submenuId}
+                                            className={clsx(
+                                                'space-y-0.5',
+                                                isDesktopCollapsed ? 'pt-0.5' : 'pl-4 pt-0.5',
+                                            )}
+                                        >
+                                            {item.children.map((child) => (
+                                                <NavLink
+                                                    key={child.label}
+                                                    to={child.to}
+                                                    aria-label={isDesktopCollapsed ? child.label : undefined}
+                                                    title={isDesktopCollapsed ? child.label : undefined}
+                                                    onClick={() => setSidebarOpen(false)}
+                                                    className={({ isActive }) =>
+                                                        clsx(
+                                                            'flex items-center rounded-md py-1.5 text-sm font-medium transition-colors',
+                                                            isDesktopCollapsed
+                                                                ? 'justify-center px-2'
+                                                                : 'gap-2.5 px-3',
+                                                            isActive
+                                                                ? 'bg-[var(--color-brand-600)] text-white'
+                                                                : 'text-[#94a3b8] hover:bg-[var(--color-surface-400)] hover:text-white',
+                                                        )
+                                                    }
+                                                >
+                                                    <span aria-hidden="true" className="inline-flex shrink-0">
+                                                        {child.icon}
+                                                    </span>
+                                                    {!isDesktopCollapsed && (
+                                                        <span className="truncate">{child.label}</span>
+                                                    )}
+                                                </NavLink>
+                                            ))}
+                                        </div>
+                                    )}
+                                </div>
+                            )
                         }
 
                         return (
