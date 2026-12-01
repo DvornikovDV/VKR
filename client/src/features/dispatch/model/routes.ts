@@ -86,3 +86,26 @@ export function getDispatchTabPath(tabId: DispatchTabId): string {
 export function normalizeDispatchTabId(value: string | null | undefined): DispatchTabId {
   return isDispatchTabId(value) ? value : DISPATCH_DEFAULT_TAB_ID
 }
+
+function normalizeDispatchPathname(pathname: string): string {
+  const normalized = pathname.replace(/\/+$/, '')
+  return normalized.length > 0 ? normalized : '/'
+}
+
+/** Matches `/hub/dispatch` and nested `/hub/dispatch/*` paths on segment boundaries. */
+export function isDispatchWorkspacePath(pathname: string): boolean {
+  const normalizedPathname = normalizeDispatchPathname(pathname)
+  return (
+    normalizedPathname === DISPATCH_ROUTE_PREFIX ||
+    normalizedPathname.startsWith(`${DISPATCH_ROUTE_PREFIX}/`)
+  )
+}
+
+/** Matches Dispatch workspace paths plus the exact legacy `/hub/dashboard` entry path. */
+export function isDispatchEntryPath(pathname: string): boolean {
+  const normalizedPathname = normalizeDispatchPathname(pathname)
+  return (
+    isDispatchWorkspacePath(normalizedPathname) ||
+    normalizedPathname === DISPATCH_LEGACY_DASHBOARD_PATH
+  )
+}

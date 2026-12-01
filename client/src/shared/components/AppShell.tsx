@@ -8,11 +8,35 @@ import { clsx } from 'clsx'
 import { useAuthStore } from '@/shared/store/useAuthStore'
 import { ruUiText } from '@/shared/i18n'
 
-export interface NavItem {
+/** Flat sidebar navigation link item. */
+export interface NavLinkItem {
+    kind?: 'link'
     label: string
     to: string
     icon: React.ReactNode
 }
+
+/** Nested child navigation link inside a sidebar group. */
+export interface NavSubItem {
+    label: string
+    to: string
+    icon: React.ReactNode
+}
+
+/** Controlled disclosure group item for expandable sidebar navigation. */
+export interface NavGroupItem {
+    kind: 'group'
+    id: string
+    label: string
+    icon: React.ReactNode
+    isExpanded: boolean
+    isActive: boolean
+    onToggle: () => void
+    children: NavSubItem[]
+}
+
+/** Route-agnostic sidebar navigation item union. */
+export type NavItem = NavLinkItem | NavGroupItem
 
 export interface DesktopSidebarCollapse {
     isCollapsed: boolean
@@ -137,30 +161,36 @@ export function AppShell({
 
                 {/* Nav items */}
                 <nav className="flex-1 overflow-y-auto px-2 py-3 space-y-0.5">
-                    {navItems.map((item) => (
-                        <NavLink
-                            key={item.to}
-                            to={item.to}
-                            end={item.to.split('/').length <= 2}
-                            aria-label={isDesktopCollapsed ? item.label : undefined}
-                            title={isDesktopCollapsed ? item.label : undefined}
-                            onClick={() => setSidebarOpen(false)}
-                            className={({ isActive }) =>
-                                clsx(
-                                    'flex items-center rounded-md py-2 text-sm font-medium transition-colors',
-                                    isDesktopCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3',
-                                    isActive
-                                        ? 'bg-[var(--color-brand-600)] text-white'
-                                        : 'text-[#94a3b8] hover:bg-[var(--color-surface-400)] hover:text-white',
-                                )
-                            }
-                        >
-                            <span aria-hidden="true" className="inline-flex shrink-0">
-                                {item.icon}
-                            </span>
-                            {!isDesktopCollapsed && <span className="truncate">{item.label}</span>}
-                        </NavLink>
-                    ))}
+                    {navItems.map((item) => {
+                        if (item.kind === 'group') {
+                            return null
+                        }
+
+                        return (
+                            <NavLink
+                                key={item.to}
+                                to={item.to}
+                                end={item.to.split('/').length <= 2}
+                                aria-label={isDesktopCollapsed ? item.label : undefined}
+                                title={isDesktopCollapsed ? item.label : undefined}
+                                onClick={() => setSidebarOpen(false)}
+                                className={({ isActive }) =>
+                                    clsx(
+                                        'flex items-center rounded-md py-2 text-sm font-medium transition-colors',
+                                        isDesktopCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3',
+                                        isActive
+                                            ? 'bg-[var(--color-brand-600)] text-white'
+                                            : 'text-[#94a3b8] hover:bg-[var(--color-surface-400)] hover:text-white',
+                                    )
+                                }
+                            >
+                                <span aria-hidden="true" className="inline-flex shrink-0">
+                                    {item.icon}
+                                </span>
+                                {!isDesktopCollapsed && <span className="truncate">{item.label}</span>}
+                            </NavLink>
+                        )
+                    })}
                 </nav>
 
                 {/* User info + logout */}
