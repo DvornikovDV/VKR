@@ -3,7 +3,7 @@
 
 import { useState, type CSSProperties } from 'react'
 import { NavLink, Outlet, useNavigate } from 'react-router-dom'
-import { LogOut, Menu, X, LayoutDashboard } from 'lucide-react'
+import { LogOut, Menu, X, LayoutDashboard, PanelLeftClose, PanelLeftOpen } from 'lucide-react'
 import { clsx } from 'clsx'
 import { useAuthStore } from '@/shared/store/useAuthStore'
 import { ruUiText } from '@/shared/i18n'
@@ -14,6 +14,11 @@ export interface NavItem {
     icon: React.ReactNode
 }
 
+export interface DesktopSidebarCollapse {
+    isCollapsed: boolean
+    onToggle: () => void
+}
+
 interface AppShellProps {
     /** Hub title shown in sidebar header */
     hubTitle: string
@@ -21,12 +26,23 @@ interface AppShellProps {
     navItems: NavItem[]
     /** Whether to show the workspace header above page content */
     showWorkspaceHeader?: boolean
+    /** Opt-in desktop sidebar collapse state and toggle callback */
+    desktopCollapse?: DesktopSidebarCollapse
 }
 
-export function AppShell({ hubTitle, navItems, showWorkspaceHeader = true }: AppShellProps) {
+export function AppShell({
+    hubTitle,
+    navItems,
+    showWorkspaceHeader = true,
+    desktopCollapse,
+}: AppShellProps) {
     const [sidebarOpen, setSidebarOpen] = useState(false)
     const { session, logout } = useAuthStore()
     const navigate = useNavigate()
+    const isDesktopCollapsed = desktopCollapse?.isCollapsed ?? false
+    const desktopToggleLabel = isDesktopCollapsed
+        ? ruUiText.actions.expandSidebar
+        : ruUiText.actions.collapseSidebar
     const workspaceShellStyle = {
         '--workspace-header-height': showWorkspaceHeader ? '3.5rem' : '0rem',
     } as CSSProperties
@@ -45,7 +61,12 @@ export function AppShell({ hubTitle, navItems, showWorkspaceHeader = true }: App
     }
 
     return (
-        <div className="flex min-h-svh bg-[var(--color-surface-0)]">
+        <div
+            data-desktop-sidebar={
+                desktopCollapse ? (isDesktopCollapsed ? 'collapsed' : 'expanded') : undefined
+            }
+            className="flex min-h-svh bg-[var(--color-surface-0)]"
+        >
             {/* ── Backdrop (mobile) ────────────────────────────────────────── */}
             {sidebarOpen && (
                 <div
@@ -66,9 +87,43 @@ export function AppShell({ hubTitle, navItems, showWorkspaceHeader = true }: App
                 )}
             >
                 {/* Sidebar header */}
-                <div className="flex h-14 items-center gap-2 px-4 border-b border-[var(--color-surface-border)]">
-                    <LayoutDashboard size={18} className="text-[var(--color-brand-400)]" />
-                    <span className="text-sm font-semibold text-white truncate">{hubTitle}</span>
+                <div
+                    className={clsx(
+                        'flex h-14 items-center border-b border-[var(--color-surface-border)]',
+                        isDesktopCollapsed ? 'justify-center px-2' : 'gap-2 px-4',
+                    )}
+                >
+                    {!isDesktopCollapsed && (
+                        <>
+                            <LayoutDashboard
+                                size={18}
+                                aria-hidden="true"
+                                className="shrink-0 text-[var(--color-brand-400)]"
+                            />
+                            <span className="text-sm font-semibold text-white truncate">{hubTitle}</span>
+                        </>
+                    )}
+
+                    {desktopCollapse && (
+                        <button
+                            type="button"
+                            aria-label={desktopToggleLabel}
+                            aria-expanded={!isDesktopCollapsed}
+                            aria-controls="app-sidebar"
+                            title={desktopToggleLabel}
+                            onClick={desktopCollapse.onToggle}
+                            className={clsx(
+                                'hidden lg:inline-flex items-center justify-center rounded p-1.5 text-[#94a3b8] hover:bg-[var(--color-surface-400)] hover:text-white transition-colors',
+                                !isDesktopCollapsed && 'ml-auto',
+                            )}
+                        >
+                            {isDesktopCollapsed ? (
+                                <PanelLeftOpen size={16} aria-hidden="true" />
+                            ) : (
+                                <PanelLeftClose size={16} aria-hidden="true" />
+                            )}
+                        </button>
+                    )}
 
                     {/* Close button (mobile) */}
                     <button
@@ -87,44 +142,60 @@ export function AppShell({ hubTitle, navItems, showWorkspaceHeader = true }: App
                             key={item.to}
                             to={item.to}
                             end={item.to.split('/').length <= 2}
+                            aria-label={isDesktopCollapsed ? item.label : undefined}
+                            title={isDesktopCollapsed ? item.label : undefined}
                             onClick={() => setSidebarOpen(false)}
                             className={({ isActive }) =>
                                 clsx(
-                                    'flex items-center gap-2.5 rounded-md px-3 py-2 text-sm font-medium transition-colors',
+                                    'flex items-center rounded-md py-2 text-sm font-medium transition-colors',
+                                    isDesktopCollapsed ? 'justify-center px-2' : 'gap-2.5 px-3',
                                     isActive
                                         ? 'bg-[var(--color-brand-600)] text-white'
                                         : 'text-[#94a3b8] hover:bg-[var(--color-surface-400)] hover:text-white',
                                 )
                             }
                         >
-                            {item.icon}
-                            {item.label}
+                            <span aria-hidden="true" className="inline-flex shrink-0">
+                                {item.icon}
+                            </span>
+                            {!isDesktopCollapsed && <span className="truncate">{item.label}</span>}
                         </NavLink>
                     ))}
                 </nav>
 
                 {/* User info + logout */}
-                <div className="border-t border-[var(--color-surface-border)] px-3 py-3">
+                <div
+                    className={clsx(
+                        'border-t border-[var(--color-surface-border)] py-3',
+                        isDesktopCollapsed ? 'px-2' : 'px-3',
+                    )}
+                >
                     {session && (
                         <>
-                            <div className="mb-2 px-1">
-                                <p className="text-xs font-medium text-white truncate">{session.email}</p>
-                                <p className="text-[0.6875rem] text-[#64748b]">
-                                    {getRoleLabel(session.role)} · {getTierLabel(session.tier)}
-                                </p>
-                            </div>
+                            {!isDesktopCollapsed && (
+                                <div className="mb-2 px-1">
+                                    <p className="text-xs font-medium text-white truncate">{session.email}</p>
+                                    <p className="text-[0.6875rem] text-[#64748b]">
+                                        {getRoleLabel(session.role)} · {getTierLabel(session.tier)}
+                                    </p>
+                                </div>
+                            )}
 
                             <button
                                 id="btn-logout"
+                                type="button"
+                                aria-label={isDesktopCollapsed ? ruUiText.actions.signOut : undefined}
+                                title={isDesktopCollapsed ? ruUiText.actions.signOut : undefined}
                                 onClick={handleLogout}
                                 className={clsx(
-                                    'flex w-full items-center gap-2 rounded-md px-3 py-2 text-sm',
+                                    'flex w-full items-center rounded-md py-2 text-sm',
+                                    isDesktopCollapsed ? 'justify-center px-2' : 'gap-2 px-3',
                                     'text-[#94a3b8] hover:bg-[var(--color-danger)]/10 hover:text-[var(--color-danger)]',
                                     'transition-colors',
                                 )}
                             >
-                                <LogOut size={14} />
-                                {ruUiText.actions.signOut}
+                                <LogOut size={14} aria-hidden="true" className="shrink-0" />
+                                {!isDesktopCollapsed && ruUiText.actions.signOut}
                             </button>
                         </>
                     )}

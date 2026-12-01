@@ -53,6 +53,8 @@ export const ruUiText = {
     editBindings: 'Редактировать привязки',
     openDispatch: 'Открыть диспетчеризацию',
     deleteTelemetryProfile: 'Удалить профиль телеметрии',
+    collapseSidebar: 'Свернуть панель навигации',
+    expandSidebar: 'Развернуть панель навигации',
   },
   states: {
     loading: 'Загрузка',

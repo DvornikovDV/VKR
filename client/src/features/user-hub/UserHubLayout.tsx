@@ -1,3 +1,4 @@
+import { useState } from 'react'
 import { Activity, GalleryVerticalEnd, Server, UserCircle2 } from 'lucide-react'
 import { AppShell, type NavItem } from '@/shared/components/AppShell'
 import { ruUiText } from '@/shared/i18n'
@@ -26,5 +27,17 @@ const userHubNavItems: NavItem[] = [
 ]
 
 export function UserHubLayout() {
-  return <AppShell hubTitle={ruUiText.navigation.userHub} navItems={userHubNavItems} showWorkspaceHeader={false} />
+  const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false)
+
+  return (
+    <AppShell
+      hubTitle={ruUiText.navigation.userHub}
+      navItems={userHubNavItems}
+      showWorkspaceHeader={false}
+      desktopCollapse={{
+        isCollapsed: isDesktopSidebarCollapsed,
+        onToggle: () => setIsDesktopSidebarCollapsed((isCollapsed) => !isCollapsed),
+      }}
+    />
+  )
 }
