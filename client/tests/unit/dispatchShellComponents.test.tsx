@@ -1,4 +1,4 @@
-import { fireEvent, render, screen, within } from '@testing-library/react'
+import { fireEvent, render, screen } from '@testing-library/react'
 import { useEffect, useState } from 'react'
 import { MemoryRouter } from 'react-router-dom'
 import { DispatchActionSlotProvider } from '@/features/dispatch/components/DispatchActionSlot'
@@ -6,7 +6,6 @@ import { useDispatchActionSlot } from '@/features/dispatch/hooks/useDispatchActi
 import { createDispatchActionSlotContextKey } from '@/features/dispatch/model/actionSlotContextKey'
 import { DispatchContextBar } from '@/features/dispatch/components/DispatchContextBar'
 import { DispatchPlaceholderTab } from '@/features/dispatch/components/DispatchPlaceholderTab'
-import { DispatchTabs } from '@/features/dispatch/components/DispatchTabs'
 import {
   DISPATCH_DASHBOARD_TAB,
   DISPATCH_TRENDS_TAB,
@@ -114,7 +113,6 @@ function DispatchShellProbe() {
 
   return (
     <DispatchActionSlotProvider activeTabId={activeTabId} contextKey={actionContextKey}>
-      <DispatchTabs activeTabId={activeTabId} />
       <DispatchContextBar
         workspaceContext={workspaceContext}
         activeTabId={activeTabId}
@@ -132,7 +130,7 @@ function DispatchShellProbe() {
 }
 
 describe('Dispatch shell component primitives (T007-T010)', () => {
-  it('composes tabs, context bar, placeholders, and scoped action-slot cleanup', () => {
+  it('composes context bar, placeholders, and scoped action-slot cleanup', () => {
     render(
       <MemoryRouter initialEntries={['/hub/dispatch/dashboard?diagramId=diagram-1&edgeId=edge-1']}>
         <DispatchShellProbe />
@@ -144,16 +142,7 @@ describe('Dispatch shell component primitives (T007-T010)', () => {
     expect(screen.getByTestId('dispatch-selected-context')).toHaveTextContent('Boiler diagram')
     expect(screen.getByTestId('dispatch-selected-context')).toHaveTextContent('Boiler edge')
     expect(screen.getByRole('button', { name: 'Fit to view' })).toBeInTheDocument()
-
-    const tabs = screen.getByRole('tablist', { name: 'Вкладки диспетчеризации' })
-    expect(within(tabs).getByRole('tab', { name: 'Дашборд' })).toHaveAttribute(
-      'href',
-      '/hub/dispatch/dashboard?diagramId=diagram-1&edgeId=edge-1',
-    )
-    expect(within(tabs).getByRole('tab', { name: 'Телеметрия' })).toHaveAttribute(
-      'href',
-      '/hub/dispatch/telemetry?diagramId=diagram-1&edgeId=edge-1',
-    )
+    expect(screen.queryByRole('tablist', { name: 'Вкладки диспетчеризации' })).not.toBeInTheDocument()
 
     fireEvent.click(screen.getByRole('button', { name: 'Activate trends' }))
 

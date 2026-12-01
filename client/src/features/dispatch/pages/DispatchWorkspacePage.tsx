@@ -6,7 +6,6 @@ import { DispatchAlarmJournalTab } from '@/features/dispatch/components/Dispatch
 import { DispatchCommandAuditTab } from '@/features/dispatch/components/DispatchCommandAuditTab'
 import { DispatchContextBar } from '@/features/dispatch/components/DispatchContextBar'
 import { DispatchLiveTelemetryTab } from '@/features/dispatch/components/DispatchLiveTelemetryTab'
-import { DispatchTabs } from '@/features/dispatch/components/DispatchTabs'
 import { DispatchTrendsTab } from '@/features/dispatch/components/DispatchTrendsTab'
 import {
   resolveDispatchTabIdFromPathname,
@@ -89,7 +88,6 @@ function DispatchWorkspacePageContent() {
   return (
     <DispatchActionSlotProvider activeTabId={activeTabId} contextKey={contextKey}>
       <section className="flex h-[calc(100svh-var(--workspace-header-height,3.5rem))] min-h-0 min-w-0 flex-col bg-[#08111f]">
-        <DispatchTabs activeTabId={activeTabId} />
         <DispatchContextBar
           workspaceContext={workspaceContext}
           activeTabId={activeTabId}

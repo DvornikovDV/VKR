@@ -14,6 +14,7 @@ import * as telemetryHistoryApi from '@/shared/api/telemetryHistory'
 import * as dispatchWorkspaceContextHook from '@/features/dispatch/hooks/useDispatchWorkspaceContext'
 import { ackAlarmIncident, listAlarmIncidents } from '@/shared/api/alarmIncidents'
 import { listCommandAudit } from '@/shared/api/commands'
+import { DISPATCH_TAB_ROUTES } from '@/features/dispatch/model/routes'
 import {
   authenticateDispatchWorkspaceUser,
   createDispatchActiveAcknowledgedAlarmIncidentProjectionFixture,
@@ -105,6 +106,16 @@ async function findComboboxByOptionValue(value: string): Promise<HTMLSelectEleme
   })
 
   return matchedSelect as HTMLSelectElement
+}
+
+function getDispatchSubmenu(): HTMLElement {
+  const dispatchButton = screen.getByRole('button', { name: 'Диспетчеризация' })
+  expect(dispatchButton).toHaveAttribute('aria-expanded', 'true')
+  const submenuId = dispatchButton.getAttribute('aria-controls')
+  expect(submenuId).toBeTruthy()
+  const submenu = submenuId ? document.getElementById(submenuId) : null
+  expect(submenu).not.toBeNull()
+  return submenu as HTMLElement
 }
 
 describe('DispatchWorkspacePage routing', () => {
@@ -241,17 +252,21 @@ describe('DispatchWorkspacePage routing', () => {
     await waitFor(() => {
       expect(defaultRoute.router.state.location.pathname).toBe('/hub/dispatch/dashboard')
     })
-    expect(screen.getByRole('link', { name: 'Диспетчеризация' })).toHaveAttribute('href', '/hub/dispatch')
+    expect(screen.queryByRole('link', { name: 'Диспетчеризация' })).not.toBeInTheDocument()
+    expect(screen.queryByRole('tablist', { name: 'Вкладки диспетчеризации' })).not.toBeInTheDocument()
 
-    const tablist = await screen.findByRole('tablist', { name: 'Вкладки диспетчеризации' })
-    expect(within(tablist).getByRole('tab', { name: 'Дашборд' })).toHaveAttribute(
-      'aria-selected',
-      'true',
+    await screen.findByRole('button', { name: 'Диспетчеризация' })
+    const defaultSubmenu = getDispatchSubmenu()
+    const defaultSubmenuLinks = within(defaultSubmenu).getAllByRole('link')
+    expect(defaultSubmenuLinks).toHaveLength(DISPATCH_TAB_ROUTES.length)
+    DISPATCH_TAB_ROUTES.forEach((route, index) => {
+      expect(defaultSubmenuLinks[index]).toHaveAccessibleName(route.label)
+      expect(defaultSubmenuLinks[index]).toHaveAttribute('href', route.path)
+    })
+    expect(within(defaultSubmenu).getByRole('link', { name: 'Дашборд' })).toHaveAttribute(
+      'aria-current',
+      'page',
     )
-    expect(within(tablist).getByRole('tab', { name: 'Телеметрия' })).toBeInTheDocument()
-    expect(within(tablist).getByRole('tab', { name: 'Команды' })).toBeInTheDocument()
-    expect(within(tablist).getByRole('tab', { name: 'Тренды' })).toBeInTheDocument()
-    expect(within(tablist).getByRole('tab', { name: 'Аварии' })).toBeInTheDocument()
     expect(dispatchWorkspaceRuntimeHarness.startSession).not.toHaveBeenCalled()
     defaultRoute.renderResult.unmount()
 
@@ -335,7 +350,8 @@ describe('DispatchWorkspacePage routing', () => {
       ).toHaveTextContent('1')
     })
 
-    await user.click(within(screen.getByRole('tablist', { name: 'Вкладки диспетчеризации' })).getByRole('tab', { name: 'Телеметрия' }))
+    expect(screen.queryByRole('tablist', { name: 'Вкладки диспетчеризации' })).not.toBeInTheDocument()
+    await user.click(within(getDispatchSubmenu()).getByRole('link', { name: 'Телеметрия' }))
     await waitFor(() => {
       expect(canonicalRoute.router.state.location.pathname).toBe('/hub/dispatch/telemetry')
     })
@@ -343,10 +359,10 @@ describe('DispatchWorkspacePage routing', () => {
     expect(telemetrySearchParams.get('diagramId')).toBe(dashboardVisualDiagram._id)
     expect(telemetrySearchParams.get('edgeId')).toBe('edge-visual-1')
     expect(
-      within(screen.getByRole('tablist', { name: 'Вкладки диспетчеризации' })).getByRole('tab', {
+      within(getDispatchSubmenu()).getByRole('link', {
         name: 'Телеметрия',
       }),
-    ).toHaveAttribute('aria-selected', 'true')
+    ).toHaveAttribute('aria-current', 'page')
     expect(screen.getByTestId('dispatch-live-telemetry-tab')).toHaveAttribute(
       'data-edge-id',
       'edge-visual-1',
@@ -361,7 +377,7 @@ describe('DispatchWorkspacePage routing', () => {
     expect(within(screen.getByTestId('dispatch-action-slot')).queryByTestId('dashboard-alarm-red-light-indicator')).not.toBeInTheDocument()
     expect(dispatchWorkspaceRuntimeHarness.startSession).toHaveBeenCalledTimes(1)
 
-    await user.click(within(screen.getByRole('tablist', { name: 'Вкладки диспетчеризации' })).getByRole('tab', { name: 'Команды' }))
+    await user.click(within(getDispatchSubmenu()).getByRole('link', { name: 'Команды' }))
     await waitFor(() => {
       expect(canonicalRoute.router.state.location.pathname).toBe('/hub/dispatch/commands')
     })
@@ -374,7 +390,7 @@ describe('DispatchWorkspacePage routing', () => {
     expect(screen.queryByTestId('dispatch-placeholder-context')).not.toBeInTheDocument()
     expect(dispatchWorkspaceRuntimeHarness.startSession).toHaveBeenCalledTimes(1)
 
-    await user.click(within(screen.getByRole('tablist', { name: 'Вкладки диспетчеризации' })).getByRole('tab', { name: 'Аварии' }))
+    await user.click(within(getDispatchSubmenu()).getByRole('link', { name: 'Аварии' }))
     await waitFor(() => {
       expect(canonicalRoute.router.state.location.pathname).toBe('/hub/dispatch/alarms')
     })
@@ -400,9 +416,11 @@ describe('DispatchWorkspacePage routing', () => {
     expect(legacySearchParams.get('diagramId')).toBe(dashboardVisualDiagram._id)
     expect(legacySearchParams.get('edgeId')).toBe('edge-visual-1')
 
-    expect(await screen.findByRole('tab', { name: 'Дашборд' })).toHaveAttribute(
-      'aria-selected',
-      'true',
+    expect(screen.queryByRole('tablist', { name: 'Вкладки диспетчеризации' })).not.toBeInTheDocument()
+    await screen.findByRole('button', { name: 'Диспетчеризация' })
+    expect(within(getDispatchSubmenu()).getByRole('link', { name: 'Дашборд' })).toHaveAttribute(
+      'aria-current',
+      'page',
     )
 
     await waitFor(() => {
@@ -582,8 +600,9 @@ describe('DispatchWorkspacePage routing', () => {
     })
     expect(dispatchWorkspaceRuntimeHarness.startSession).toHaveBeenCalledTimes(2)
 
+    expect(screen.queryByRole('tablist', { name: 'Вкладки диспетчеризации' })).not.toBeInTheDocument()
     await user.click(
-      within(screen.getByRole('tablist', { name: 'Вкладки диспетчеризации' })).getByRole('tab', {
+      within(getDispatchSubmenu()).getByRole('link', {
         name: 'Телеметрия',
       }),
     )
@@ -608,7 +627,7 @@ describe('DispatchWorkspacePage routing', () => {
     ).not.toBeInTheDocument()
 
     await user.click(
-      within(screen.getByRole('tablist', { name: 'Вкладки диспетчеризации' })).getByRole('tab', {
+      within(getDispatchSubmenu()).getByRole('link', {
         name: 'Дашборд',
       }),
     )
