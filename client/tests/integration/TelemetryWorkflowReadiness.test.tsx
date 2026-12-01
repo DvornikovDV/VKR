@@ -203,7 +203,10 @@ describe('Telemetry workflow readiness integration (T050c)', () => {
     )
 
     const router = renderTelemetryFlow('/hub/editor/diagram-1?edgeId=edge-a')
-    expect(screen.getByRole('link', { name: 'Диспетчеризация' })).toHaveAttribute('href', '/hub/dispatch')
+    expect(screen.queryByRole('link', { name: 'Диспетчеризация' })).not.toBeInTheDocument()
+    const dispatchButton = screen.getByRole('button', { name: 'Диспетчеризация' })
+    expect(dispatchButton).toHaveAttribute('type', 'button')
+    expect(dispatchButton).toHaveAttribute('aria-expanded', 'false')
 
     await waitFor(() => {
       expect(harness.createHostedConstructorMock).toHaveBeenCalledTimes(1)
@@ -248,13 +251,23 @@ describe('Telemetry workflow readiness integration (T050c)', () => {
     expect(router.state.location.search).toContain('diagramId=diagram-1')
     expect(router.state.location.search).toContain('edgeId=edge-a')
 
-    const dispatchTabs = await screen.findByRole('tablist', { name: 'Вкладки диспетчеризации' })
-    expect(within(dispatchTabs).getByRole('tab', { name: 'Дашборд' })).toHaveAttribute(
-      'aria-selected',
-      'true',
+    expect(screen.queryByRole('tablist', { name: 'Вкладки диспетчеризации' })).not.toBeInTheDocument()
+
+    const dispatchSubmenuButton = screen.getByRole('button', { name: 'Диспетчеризация' })
+    await waitFor(() => {
+      expect(dispatchSubmenuButton).toHaveAttribute('aria-expanded', 'true')
+    })
+
+    const submenuId = dispatchSubmenuButton.getAttribute('aria-controls')
+    expect(submenuId).toBeTruthy()
+    const dispatchSubmenu = document.getElementById(submenuId!)
+    expect(dispatchSubmenu).not.toBeNull()
+    expect(within(dispatchSubmenu!).getByRole('link', { name: 'Дашборд' })).toHaveAttribute(
+      'aria-current',
+      'page',
     )
 
-    await user.click(within(dispatchTabs).getByRole('tab', { name: 'Телеметрия' }))
+    await user.click(within(dispatchSubmenu!).getByRole('link', { name: 'Телеметрия' }))
 
     await waitFor(() => {
       expect(router.state.location.pathname).toBe('/hub/dispatch/telemetry')

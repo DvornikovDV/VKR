@@ -42,7 +42,9 @@ describe('localized hub shell navigation', () => {
 
     expect(screen.getByText('Кабинет')).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Мнемосхемы' })).toBeInTheDocument()
-    expect(screen.getByRole('link', { name: 'Диспетчеризация' })).toBeInTheDocument()
+    const dispatchButton = screen.getByRole('button', { name: 'Диспетчеризация' })
+    expect(dispatchButton).toHaveAttribute('type', 'button')
+    expect(dispatchButton).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('link', { name: 'Объекты' })).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Профиль' })).toBeInTheDocument()
     expect(screen.getByText('Пользователь · Бесплатный')).toBeInTheDocument()

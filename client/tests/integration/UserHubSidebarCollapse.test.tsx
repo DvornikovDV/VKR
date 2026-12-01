@@ -8,7 +8,10 @@ import { AdminHubLayout } from '@/features/admin-hub/AdminHubLayout'
 import { UserHubLayout } from '@/features/user-hub/UserHubLayout'
 import { useAuthStore, type Session } from '@/shared/store/useAuthStore'
 
-const NAV_LABELS = ['Мнемосхемы', 'Диспетчеризация', 'Объекты', 'Профиль'] as const
+const FLAT_NAV_LABELS = ['Мнемосхемы', 'Объекты', 'Профиль'] as const
+const DISPATCH_LABEL = 'Диспетчеризация'
+const DISPATCH_DASHBOARD_LABEL = 'Дашборд'
+const ACTIVE_CHECK_LABELS = [...FLAT_NAV_LABELS, DISPATCH_DASHBOARD_LABEL] as const
 const ADMIN_NAV_LABELS = ['Обзор', 'Объекты', 'Пользователи', 'Мнемосхемы'] as const
 const COLLAPSE_LABEL = 'Свернуть панель навигации'
 const EXPAND_LABEL = 'Развернуть панель навигации'
@@ -94,10 +97,15 @@ describe('UserHubLayout desktop sidebar collapse', () => {
     expect(toggleButton).toHaveAttribute('aria-controls', 'app-sidebar')
     expect(toggleButton).toHaveAttribute('title', COLLAPSE_LABEL)
 
-    for (const label of NAV_LABELS) {
+    for (const label of FLAT_NAV_LABELS) {
       expect(screen.getByRole('link', { name: label })).toBeInTheDocument()
       expect(screen.getByText(label)).toBeInTheDocument()
     }
+    expect(screen.queryByRole('link', { name: DISPATCH_LABEL })).not.toBeInTheDocument()
+    const expandedDispatchButton = screen.getByRole('button', { name: DISPATCH_LABEL })
+    expect(expandedDispatchButton).toHaveAttribute('type', 'button')
+    expect(expandedDispatchButton).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText(DISPATCH_LABEL)).toBeInTheDocument()
     expect(screen.getByRole('link', { name: 'Мнемосхемы' })).toHaveAttribute('aria-current', 'page')
     expect(screen.getByText(userSession.email)).toBeInTheDocument()
     expect(screen.getByText('Пользователь · Бесплатный')).toBeInTheDocument()
@@ -118,12 +126,17 @@ describe('UserHubLayout desktop sidebar collapse', () => {
     expect(collapsedToggle).toHaveAttribute('title', EXPAND_LABEL)
 
     expect(screen.queryByText('Кабинет')).not.toBeInTheDocument()
-    for (const label of NAV_LABELS) {
+    for (const label of FLAT_NAV_LABELS) {
       expect(screen.queryByText(label)).not.toBeInTheDocument()
       const link = screen.getByRole('link', { name: label })
       expect(link).toHaveAttribute('aria-label', label)
       expect(link).toHaveAttribute('title', label)
     }
+    expect(screen.queryByText(DISPATCH_LABEL)).not.toBeInTheDocument()
+    const collapsedDispatchButton = screen.getByRole('button', { name: DISPATCH_LABEL })
+    expect(collapsedDispatchButton).toHaveAttribute('aria-label', DISPATCH_LABEL)
+    expect(collapsedDispatchButton).toHaveAttribute('title', DISPATCH_LABEL)
+    expect(collapsedDispatchButton).toHaveAttribute('aria-expanded', 'false')
     expect(screen.getByRole('link', { name: 'Мнемосхемы' })).toHaveAttribute('aria-current', 'page')
     expect(screen.queryByText(userSession.email)).not.toBeInTheDocument()
     expect(screen.queryByText('Пользователь · Бесплатный')).not.toBeInTheDocument()
@@ -145,10 +158,12 @@ describe('UserHubLayout desktop sidebar collapse', () => {
     expect(reExpandedToggle).toHaveAttribute('title', COLLAPSE_LABEL)
 
     expect(screen.getByText('Кабинет')).toBeInTheDocument()
-    for (const label of NAV_LABELS) {
+    for (const label of FLAT_NAV_LABELS) {
       expect(screen.getByRole('link', { name: label })).toBeInTheDocument()
       expect(screen.getByText(label)).toBeInTheDocument()
     }
+    expect(screen.getByRole('button', { name: DISPATCH_LABEL })).toHaveAttribute('aria-expanded', 'false')
+    expect(screen.getByText(DISPATCH_LABEL)).toBeInTheDocument()
     expect(screen.getByText(userSession.email)).toBeInTheDocument()
     expect(screen.getByText('Пользователь · Бесплатный')).toBeInTheDocument()
     expect(screen.getByText('Выйти')).toBeInTheDocument()
@@ -159,8 +174,8 @@ describe('UserHubLayout desktop sidebar collapse', () => {
     const user = userEvent.setup()
     const { router } = mountUserHub('/hub/dispatch/dashboard?diagramId=d1&edgeId=e1')
 
-    const expectActiveHubLink = (activeLabel: (typeof NAV_LABELS)[number]) => {
-      for (const label of NAV_LABELS) {
+    const expectActiveHubLink = (activeLabel: (typeof ACTIVE_CHECK_LABELS)[number]) => {
+      for (const label of ACTIVE_CHECK_LABELS) {
         const link = screen.getByRole('link', { name: label })
         if (label === activeLabel) {
           expect(link).toHaveAttribute('aria-current', 'page')
@@ -172,19 +187,29 @@ describe('UserHubLayout desktop sidebar collapse', () => {
 
     expect(router.state.location.pathname).toBe('/hub/dispatch/dashboard')
     expect(router.state.location.search).toBe('?diagramId=d1&edgeId=e1')
-    expectActiveHubLink('Диспетчеризация')
+    expect(screen.getByRole('button', { name: DISPATCH_LABEL })).toHaveAttribute('aria-expanded', 'true')
+    expectActiveHubLink(DISPATCH_DASHBOARD_LABEL)
 
     // Toggling collapse and expand on parameterized /hub/* route keeps pathname and search intact
     await user.click(screen.getByRole('button', { name: COLLAPSE_LABEL }))
     expect(screen.getByRole('button', { name: EXPAND_LABEL })).toHaveAttribute('aria-expanded', 'false')
     expect(router.state.location.pathname).toBe('/hub/dispatch/dashboard')
     expect(router.state.location.search).toBe('?diagramId=d1&edgeId=e1')
-    expectActiveHubLink('Диспетчеризация')
+    const railDispatchButton = screen.getByRole('button', { name: DISPATCH_LABEL })
+    expect(railDispatchButton).toHaveAttribute('aria-expanded', 'true')
+    expect(railDispatchButton).toHaveAttribute('aria-label', DISPATCH_LABEL)
+    expect(railDispatchButton).toHaveAttribute('title', DISPATCH_LABEL)
+    const railDashboardLink = screen.getByRole('link', { name: DISPATCH_DASHBOARD_LABEL })
+    expect(railDashboardLink).toHaveAttribute('aria-label', DISPATCH_DASHBOARD_LABEL)
+    expect(railDashboardLink).toHaveAttribute('title', DISPATCH_DASHBOARD_LABEL)
+    expect(screen.queryByText(DISPATCH_DASHBOARD_LABEL)).not.toBeInTheDocument()
+    expectActiveHubLink(DISPATCH_DASHBOARD_LABEL)
 
     await user.click(screen.getByRole('button', { name: EXPAND_LABEL }))
     expect(screen.getByRole('button', { name: COLLAPSE_LABEL })).toHaveAttribute('aria-expanded', 'true')
     expect(router.state.location.pathname).toBe('/hub/dispatch/dashboard')
     expect(router.state.location.search).toBe('?diagramId=d1&edgeId=e1')
+    expect(screen.getByRole('button', { name: DISPATCH_LABEL })).toHaveAttribute('aria-expanded', 'true')
 
     // Navigating across /hub/* routes while collapsed preserves mounted collapse state and updates aria-current
     await user.click(screen.getByRole('button', { name: COLLAPSE_LABEL }))
@@ -201,13 +226,13 @@ describe('UserHubLayout desktop sidebar collapse', () => {
       expectActiveHubLink(label)
     }
 
-    // Expanding and navigating across /hub/* routes preserves expanded state
+    // Expanding and navigating back into Dispatch via child link preserves expanded state
     await user.click(screen.getByRole('button', { name: EXPAND_LABEL }))
-    await user.click(screen.getByRole('link', { name: 'Диспетчеризация' }))
-    expect(router.state.location.pathname).toBe('/hub/dispatch')
+    await user.click(screen.getByRole('link', { name: DISPATCH_DASHBOARD_LABEL }))
+    expect(router.state.location.pathname).toBe('/hub/dispatch/dashboard')
     expect(screen.getByRole('button', { name: COLLAPSE_LABEL })).toHaveAttribute('aria-expanded', 'true')
     expect(screen.getByText('Кабинет')).toBeInTheDocument()
-    expectActiveHubLink('Диспетчеризация')
+    expectActiveHubLink(DISPATCH_DASHBOARD_LABEL)
   })
 
   // Post-implementation behavioral check (T008): collapsed sign-out clears session and redirects to /login
