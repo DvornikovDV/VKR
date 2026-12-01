@@ -102,7 +102,7 @@ function expectCanonicalChildLinks(button: HTMLElement, isRailCollapsed: boolean
   })
 }
 
-describe('UserHubLayout Dispatch sidebar submenu (T001, T002)', () => {
+describe('UserHubLayout Dispatch sidebar submenu (T001, T002, T003)', () => {
   beforeEach(() => {
     act(() => {
       useAuthStore.setState({ session: null, isAuthenticated: false })
@@ -334,5 +334,69 @@ describe('UserHubLayout Dispatch sidebar submenu (T001, T002)', () => {
     expect(dispatchButton).toHaveAttribute('aria-expanded', 'true')
     expect(dispatchButton).not.toHaveAttribute('data-active', 'true')
     expect(screen.getByRole('link', { name: 'Аварии' })).toHaveAttribute('aria-current', 'page')
+  })
+
+  // T003 (query preservation inside /hub/dispatch/* and non-leakage outside Dispatch)
+  it('preserves diagramId and edgeId on Dispatch child links and navigation across expanded and rail modes', async () => {
+    const user = userEvent.setup()
+    const { router } = mountUserHub(
+      '/hub/dispatch/dashboard?diagramId=diag-1&edgeId=edge-a&extra=ignored',
+    )
+
+    for (const route of DISPATCH_TAB_ROUTES) {
+      expect(screen.getByRole('link', { name: route.label })).toHaveAttribute(
+        'href',
+        `${route.path}?diagramId=diag-1&edgeId=edge-a`,
+      )
+    }
+
+    await user.click(screen.getByRole('link', { name: 'Телеметрия' }))
+    expect(router.state.location.pathname).toBe('/hub/dispatch/telemetry')
+    expect(router.state.location.search).toBe('?diagramId=diag-1&edgeId=edge-a')
+
+    await user.click(screen.getByRole('button', { name: COLLAPSE_LABEL }))
+    await user.click(screen.getByRole('link', { name: 'Тренды' }))
+    expect(router.state.location.pathname).toBe('/hub/dispatch/trends')
+    expect(router.state.location.search).toBe('?diagramId=diag-1&edgeId=edge-a')
+
+    await act(async () => {
+      await router.navigate('/hub/dispatch/commands?diagramId=diag-2')
+    })
+    for (const route of DISPATCH_TAB_ROUTES) {
+      expect(screen.getByRole('link', { name: route.label })).toHaveAttribute(
+        'href',
+        `${route.path}?diagramId=diag-2`,
+      )
+    }
+
+    await act(async () => {
+      await router.navigate('/hub/dispatch/alarms')
+    })
+    for (const route of DISPATCH_TAB_ROUTES) {
+      expect(screen.getByRole('link', { name: route.label })).toHaveAttribute('href', route.path)
+    }
+  })
+
+  it('does not leak standalone edgeId or non-Dispatch query params into Dispatch child links', async () => {
+    const user = userEvent.setup()
+    const { router } = mountUserHub('/hub/editor/diagram-1?edgeId=edge-a')
+
+    const dispatchButton = screen.getByRole('button', { name: DISPATCH_LABEL })
+    await user.click(dispatchButton)
+
+    for (const route of DISPATCH_TAB_ROUTES) {
+      expect(screen.getByRole('link', { name: route.label })).toHaveAttribute('href', route.path)
+    }
+
+    await user.click(screen.getByRole('link', { name: 'Телеметрия' }))
+    expect(router.state.location.pathname).toBe('/hub/dispatch/telemetry')
+    expect(router.state.location.search).toBe('')
+
+    await act(async () => {
+      await router.navigate('/hub/dispatch-preview?diagramId=diag-9&edgeId=edge-9')
+    })
+    for (const route of DISPATCH_TAB_ROUTES) {
+      expect(screen.getByRole('link', { name: route.label })).toHaveAttribute('href', route.path)
+    }
   })
 })

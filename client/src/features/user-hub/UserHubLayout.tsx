@@ -12,6 +12,10 @@ import {
 } from 'lucide-react'
 import { useLocation } from 'react-router-dom'
 import {
+  createDispatchSearchParams,
+  parseDispatchRouteState,
+} from '@/features/dispatch/hooks/useDispatchRouteState'
+import {
   DISPATCH_ALARMS_TAB,
   DISPATCH_COMMANDS_TAB,
   DISPATCH_DASHBOARD_TAB,
@@ -33,12 +37,6 @@ const DISPATCH_CHILD_ICONS: Record<DispatchTabId, ReactNode> = {
   [DISPATCH_ALARMS_TAB]: <TriangleAlert size={14} aria-hidden="true" />,
 }
 
-const dispatchSubmenuItems: NavSubItem[] = DISPATCH_TAB_ROUTES.map((route) => ({
-  label: route.label,
-  to: route.path,
-  icon: DISPATCH_CHILD_ICONS[route.id],
-}))
-
 export function UserHubLayout() {
   const location = useLocation()
   const [isDesktopSidebarCollapsed, setIsDesktopSidebarCollapsed] = useState(false)
@@ -55,6 +53,18 @@ export function UserHubLayout() {
     }
     wasOnDispatchRouteRef.current = isOnDispatchEntry
   }, [isOnDispatchEntry])
+
+  const dispatchSearch = isOnDispatchWorkspace
+    ? createDispatchSearchParams(
+        parseDispatchRouteState(new URLSearchParams(location.search)),
+      ).toString()
+    : ''
+  const dispatchSearchSuffix = dispatchSearch ? `?${dispatchSearch}` : ''
+  const dispatchSubmenuItems: NavSubItem[] = DISPATCH_TAB_ROUTES.map((route) => ({
+    label: route.label,
+    to: `${route.path}${dispatchSearchSuffix}`,
+    icon: DISPATCH_CHILD_ICONS[route.id],
+  }))
 
   const userHubNavItems: NavItem[] = [
     {
