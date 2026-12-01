@@ -47,11 +47,18 @@
   --color-offline: #f87171;
 
   --spacing-sidebar: 15rem;
+  --spacing-sidebar-collapsed: 4.25rem;
   --radius-card: 0.75rem;
   --radius-modal: 1rem;
 
   --shadow-card: 0 4px 24px 0 rgb(0 0 0 / 0.35);
   --shadow-modal: 0 8px 48px 0 rgb(0 0 0 / 0.5);
+}
+
+@media (min-width: 64rem) {
+  [data-desktop-sidebar='collapsed'] {
+    --spacing-sidebar: var(--spacing-sidebar-collapsed);
+  }
 }
 
 /* Base reset. */
