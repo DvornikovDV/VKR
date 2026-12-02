@@ -37,6 +37,11 @@ export interface DispatchTrendsViewportWindow {
   viewEnd: number
 }
 
+export interface DispatchTrendsRetentionConfig {
+  retentionMs?: number | null
+  minTimestampMs?: number | null
+}
+
 export interface DispatchTrendsOverscanWindow {
   fetchStart: number
   fetchEnd: number
@@ -156,35 +161,6 @@ function padDateTimeLocalPart(value: number): string {
   return String(value).padStart(2, '0')
 }
 
-export function toDispatchTrendsDateTimeLocalValue(value: string): string {
-  const timestamp = parseTime(value)
-  if (timestamp === null) {
-    return ''
-  }
-
-  const date = new Date(timestamp)
-  return [
-    date.getFullYear(),
-    '-',
-    padDateTimeLocalPart(date.getMonth() + 1),
-    '-',
-    padDateTimeLocalPart(date.getDate()),
-    'T',
-    padDateTimeLocalPart(date.getHours()),
-    ':',
-    padDateTimeLocalPart(date.getMinutes()),
-  ].join('')
-}
-
-export function fromDispatchTrendsDateTimeLocalValue(value: string): string {
-  if (!value) {
-    return ''
-  }
-
-  const timestamp = Date.parse(value)
-  return Number.isFinite(timestamp) ? new Date(timestamp).toISOString() : value
-}
-
 function resolveTimestampMs(value: string | number | Date): number | null {
   if (value instanceof Date) {
     const ms = value.getTime()
@@ -277,29 +253,105 @@ export function createDispatchTrendsPresetRange(
   }
 }
 
+/**
+ * Resolves the earliest permitted timestamp (ms) from optional retention bounds.
+ * `retentionMs === undefined` defaults to DISPATCH_TRENDS_RETENTION_MS (7d),
+ * `retentionMs === null` removes the sliding age limit, and when both
+ * `retentionMs` and `minTimestampMs` are active the stricter floor wins.
+ */
+export function resolveDispatchTrendsRetentionMinMs(
+  nowMs: number = Date.now(),
+  retention?: DispatchTrendsRetentionConfig,
+): number | null {
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const rawRetentionMs = retention?.retentionMs
+  let retentionFloor: number | null = null
+
+  if (rawRetentionMs === undefined) {
+    retentionFloor = safeNowMs - DISPATCH_TRENDS_RETENTION_MS
+  } else if (rawRetentionMs !== null) {
+    const effectiveRetentionMs = Number.isFinite(rawRetentionMs)
+      ? Math.max(0, rawRetentionMs)
+      : DISPATCH_TRENDS_RETENTION_MS
+    retentionFloor = safeNowMs - effectiveRetentionMs
+  }
+
+  const rawMinTimestampMs = retention?.minTimestampMs
+  const minTimestampFloor =
+    typeof rawMinTimestampMs === 'number' && Number.isFinite(rawMinTimestampMs)
+      ? rawMinTimestampMs
+      : null
+
+  if (retentionFloor !== null && minTimestampFloor !== null) {
+    return Math.max(retentionFloor, minTimestampFloor)
+  }
+
+  return retentionFloor ?? minTimestampFloor
+}
+
+/**
+ * Filters relative presets so options wider than active retention bounds are excluded.
+ */
+export function filterAvailableDispatchTrendsPresets(
+  retention?: DispatchTrendsRetentionConfig,
+  nowMs: number = Date.now(),
+  presets: readonly DispatchTrendsPreset[] = DISPATCH_TRENDS_PRESETS,
+): DispatchTrendsPreset[] {
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const minAllowed = resolveDispatchTrendsRetentionMinMs(safeNowMs, retention)
+
+  if (minAllowed === null) {
+    return [...presets]
+  }
+
+  const availableSpanMs = safeNowMs - minAllowed
+  return presets.filter((preset) => DISPATCH_TRENDS_PRESET_DURATIONS_MS[preset] <= availableSpanMs)
+}
+
 export function clampDispatchTrendsWindowToRetention(
   viewStart: number,
   viewEnd: number,
   nowMs: number = Date.now(),
   minSpanMs: number = DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+  retention?: DispatchTrendsRetentionConfig,
 ): DispatchTrendsViewportWindow {
-  const minAllowed = nowMs - DISPATCH_TRENDS_RETENTION_MS
-  const safeMinSpan = Math.min(DISPATCH_TRENDS_RETENTION_MS, Math.max(1, minSpanMs))
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const minAllowed = resolveDispatchTrendsRetentionMinMs(safeNowMs, retention)
+  const requestedMinSpan = Number.isFinite(minSpanMs)
+    ? Math.max(1, minSpanMs)
+    : DISPATCH_TRENDS_MIN_VIEW_SPAN_MS
+  const safeMinSpan =
+    minAllowed === null
+      ? requestedMinSpan
+      : Math.min(Math.max(0, safeNowMs - minAllowed), requestedMinSpan)
 
   if (!Number.isFinite(viewStart) || !Number.isFinite(viewEnd)) {
+    const fallbackStart = safeNowMs - DISPATCH_TRENDS_PRESET_DURATIONS_MS['1h']
     return {
-      viewStart: Math.max(minAllowed, nowMs - DISPATCH_TRENDS_PRESET_DURATIONS_MS['1h']),
-      viewEnd: nowMs,
+      viewStart:
+        minAllowed === null
+          ? fallbackStart
+          : Math.min(safeNowMs, Math.max(minAllowed, fallbackStart)),
+      viewEnd: safeNowMs,
     }
   }
 
-  let start = Math.min(nowMs, Math.max(minAllowed, Math.min(viewStart, viewEnd)))
-  let end = Math.min(nowMs, Math.max(minAllowed, Math.max(viewStart, viewEnd)))
+  const orderedStart = Math.min(viewStart, viewEnd)
+  const orderedEnd = Math.max(viewStart, viewEnd)
+  let start = Math.min(
+    safeNowMs,
+    minAllowed === null ? orderedStart : Math.max(minAllowed, orderedStart),
+  )
+  let end = Math.min(
+    safeNowMs,
+    minAllowed === null ? orderedEnd : Math.max(minAllowed, orderedEnd),
+  )
 
   if (end - start < safeMinSpan) {
-    end = Math.min(nowMs, start + safeMinSpan)
+    end = Math.min(safeNowMs, start + safeMinSpan)
     if (end - start < safeMinSpan) {
-      start = Math.max(minAllowed, end - safeMinSpan)
+      const candidateStart = end - safeMinSpan
+      start = minAllowed === null ? candidateStart : Math.max(minAllowed, candidateStart)
     }
   }
 
@@ -314,14 +366,23 @@ export function computeDispatchTrendsOverscanWindow(
   viewEnd: number,
   nowMs: number = Date.now(),
   overscanRatio: number = DISPATCH_TRENDS_OVERSCAN_RATIO,
+  retention?: DispatchTrendsRetentionConfig,
 ): DispatchTrendsOverscanWindow {
-  const clamped = clampDispatchTrendsWindowToRetention(viewStart, viewEnd, nowMs)
-  const minAllowed = nowMs - DISPATCH_TRENDS_RETENTION_MS
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const clamped = clampDispatchTrendsWindowToRetention(
+    viewStart,
+    viewEnd,
+    safeNowMs,
+    DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+    retention,
+  )
+  const minAllowed = resolveDispatchTrendsRetentionMinMs(safeNowMs, retention)
   const viewSpan = Math.max(DISPATCH_TRENDS_MIN_VIEW_SPAN_MS, clamped.viewEnd - clamped.viewStart)
   const safeRatio = Number.isFinite(overscanRatio) && overscanRatio >= 0 ? overscanRatio : 0
   const overscanMs = Math.round(viewSpan * safeRatio)
-  const fetchStart = Math.max(minAllowed, clamped.viewStart - overscanMs)
-  const fetchEnd = Math.min(nowMs, clamped.viewEnd + overscanMs)
+  const rawFetchStart = clamped.viewStart - overscanMs
+  const fetchStart = minAllowed === null ? rawFetchStart : Math.max(minAllowed, rawFetchStart)
+  const fetchEnd = Math.min(safeNowMs, clamped.viewEnd + overscanMs)
 
   return {
     fetchStart,

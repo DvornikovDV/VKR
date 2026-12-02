@@ -8,35 +8,19 @@ import {
   DISPATCH_TRENDS_PRESETS,
   DISPATCH_TRENDS_RETENTION_MS,
   DISPATCH_TRENDS_VALUE_MODES,
+  filterAvailableDispatchTrendsPresets,
   formatDispatchTrendsLocalInput,
   formatDispatchTrendsTimestamp,
-  fromDispatchTrendsDateTimeLocalValue,
   parseDispatchTrendsLocalInput,
   projectDispatchTrendsHistoryResponse,
+  resolveDispatchTrendsRetentionMinMs,
   selectDispatchTrendsNumericMetricOptions,
-  toDispatchTrendsDateTimeLocalValue,
+  type DispatchTrendsRetentionConfig,
 } from '@/features/dispatch/model/trends'
 import { TELEMETRY_HISTORY_DEFAULT_MAX_POINTS } from '@/shared/api/telemetryHistory'
 import type { EdgeCapabilitiesCatalogSnapshot } from '@/shared/api/edgeServersCanonical'
 
 describe('dispatch trends helpers', () => {
-  function toExpectedDateTimeLocalValue(value: string): string {
-    const date = new Date(value)
-    const pad = (part: number) => String(part).padStart(2, '0')
-
-    return [
-      date.getFullYear(),
-      '-',
-      pad(date.getMonth() + 1),
-      '-',
-      pad(date.getDate()),
-      'T',
-      pad(date.getHours()),
-      ':',
-      pad(date.getMinutes()),
-    ].join('')
-  }
-
   it('keeps metric choices limited to catalog telemetry entries with valueType number', () => {
     const catalog: EdgeCapabilitiesCatalogSnapshot = {
       edgeServerId: 'edge-1',
@@ -171,20 +155,6 @@ describe('dispatch trends helpers', () => {
     ).toEqual([20, 30, 25, 29])
   })
 
-  it('converts between UTC ISO state and local datetime-local input values', () => {
-    const isoValue = '2026-05-13T10:15:30.000Z'
-    const localInputValue = '2026-05-13T15:50'
-
-    expect(toDispatchTrendsDateTimeLocalValue(isoValue)).toBe(
-      toExpectedDateTimeLocalValue(isoValue),
-    )
-    expect(fromDispatchTrendsDateTimeLocalValue(localInputValue)).toBe(
-      new Date(2026, 4, 13, 15, 50).toISOString(),
-    )
-    expect(toDispatchTrendsDateTimeLocalValue('not-a-date')).toBe('')
-    expect(fromDispatchTrendsDateTimeLocalValue('not-a-date')).toBe('not-a-date')
-  })
-
   it('formats rendered timestamps with local 24-hour time', () => {
     const isoValue = '2026-05-13T10:15:30.000Z'
     const formatted = formatDispatchTrendsTimestamp(isoValue, 'en-US')
@@ -277,5 +247,153 @@ describe('dispatch trends helpers', () => {
     )
     expect(edgeOverscan.fetchStart).toBe(nowMs - 75 * 60 * 1_000)
     expect(edgeOverscan.fetchEnd).toBe(nowMs)
+  })
+
+  it('resolves retention lower bounds distinguishing undefined (7d), null (unbounded), and minTimestampMs', () => {
+    const nowMs = Date.parse('2026-12-01T12:00:00.000Z')
+    const ninetyDaysMs = 90 * 24 * 60 * 60 * 1_000
+
+    expect(resolveDispatchTrendsRetentionMinMs(nowMs)).toBe(nowMs - DISPATCH_TRENDS_RETENTION_MS)
+    expect(resolveDispatchTrendsRetentionMinMs(nowMs, {})).toBe(
+      nowMs - DISPATCH_TRENDS_RETENTION_MS,
+    )
+    expect(resolveDispatchTrendsRetentionMinMs(nowMs, { retentionMs: null })).toBeNull()
+    expect(
+      resolveDispatchTrendsRetentionMinMs(nowMs, { retentionMs: null, minTimestampMs: null }),
+    ).toBeNull()
+
+    const strictFloorMs = nowMs - 10 * 24 * 60 * 60 * 1_000
+    const olderFloorMs = nowMs - 120 * 24 * 60 * 60 * 1_000
+    expect(
+      resolveDispatchTrendsRetentionMinMs(nowMs, {
+        retentionMs: null,
+        minTimestampMs: strictFloorMs,
+      }),
+    ).toBe(strictFloorMs)
+    expect(
+      resolveDispatchTrendsRetentionMinMs(nowMs, { retentionMs: ninetyDaysMs }),
+    ).toBe(nowMs - ninetyDaysMs)
+    expect(
+      resolveDispatchTrendsRetentionMinMs(nowMs, {
+        retentionMs: ninetyDaysMs,
+        minTimestampMs: strictFloorMs,
+      }),
+    ).toBe(strictFloorMs)
+    expect(
+      resolveDispatchTrendsRetentionMinMs(nowMs, {
+        retentionMs: ninetyDaysMs,
+        minTimestampMs: olderFloorMs,
+      }),
+    ).toBe(nowMs - ninetyDaysMs)
+    expect(
+      resolveDispatchTrendsRetentionMinMs(nowMs, { minTimestampMs: olderFloorMs }),
+    ).toBe(nowMs - DISPATCH_TRENDS_RETENTION_MS)
+  })
+
+  it('parameterizes clampDispatchTrendsWindowToRetention and computeDispatchTrendsOverscanWindow across 7d, 90d, combined, and unbounded configs', () => {
+    const nowMs = Date.parse('2026-12-01T12:00:00.000Z')
+    const dayMs = 24 * 60 * 60 * 1_000
+    const ninetyDaysConfig: DispatchTrendsRetentionConfig = { retentionMs: 90 * dayMs }
+    const unboundedConfig: DispatchTrendsRetentionConfig = { retentionMs: null }
+    const combinedConfig: DispatchTrendsRetentionConfig = {
+      retentionMs: 90 * dayMs,
+      minTimestampMs: nowMs - 10 * dayMs,
+    }
+
+    expect(
+      clampDispatchTrendsWindowToRetention(nowMs - 31 * dayMs, nowMs - 30 * dayMs, nowMs, 1_000, ninetyDaysConfig),
+    ).toEqual({
+      viewStart: nowMs - 31 * dayMs,
+      viewEnd: nowMs - 30 * dayMs,
+    })
+
+    expect(
+      clampDispatchTrendsWindowToRetention(nowMs - 95 * dayMs, nowMs - 85 * dayMs, nowMs, 1_000, ninetyDaysConfig),
+    ).toEqual({
+      viewStart: nowMs - 90 * dayMs,
+      viewEnd: nowMs - 85 * dayMs,
+    })
+
+    expect(
+      clampDispatchTrendsWindowToRetention(
+        nowMs - 365 * dayMs,
+        nowMs + 5 * 60 * 1_000,
+        nowMs,
+        1_000,
+        unboundedConfig,
+      ),
+    ).toEqual({
+      viewStart: nowMs - 365 * dayMs,
+      viewEnd: nowMs,
+    })
+
+    expect(
+      clampDispatchTrendsWindowToRetention(nowMs - 20 * dayMs, nowMs - 5 * dayMs, nowMs, 1_000, combinedConfig),
+    ).toEqual({
+      viewStart: nowMs - 10 * dayMs,
+      viewEnd: nowMs - 5 * dayMs,
+    })
+
+    const overscan90d = computeDispatchTrendsOverscanWindow(
+      nowMs - 89 * dayMs,
+      nowMs - 85 * dayMs,
+      nowMs,
+      0.25,
+      ninetyDaysConfig,
+    )
+    expect(overscan90d.fetchStart).toBe(nowMs - 90 * dayMs)
+    expect(overscan90d.fetchEnd).toBe(nowMs - 84 * dayMs)
+
+    const overscanUnbounded = computeDispatchTrendsOverscanWindow(
+      nowMs - 200 * dayMs,
+      nowMs - 196 * dayMs,
+      nowMs,
+      0.25,
+      unboundedConfig,
+    )
+    expect(overscanUnbounded.fetchStart).toBe(nowMs - 201 * dayMs)
+    expect(overscanUnbounded.fetchEnd).toBe(nowMs - 195 * dayMs)
+  })
+
+  it('filters available presets against active retention and minTimestampMs bounds', () => {
+    const nowMs = Date.parse('2026-12-01T12:00:00.000Z')
+    const hourMs = 60 * 60 * 1_000
+    const dayMs = 24 * hourMs
+
+    expect(filterAvailableDispatchTrendsPresets(undefined, nowMs)).toEqual([
+      '15m',
+      '1h',
+      '6h',
+      '24h',
+      '7d',
+    ])
+    expect(filterAvailableDispatchTrendsPresets({ retentionMs: null }, nowMs)).toEqual([
+      '15m',
+      '1h',
+      '6h',
+      '24h',
+      '7d',
+    ])
+    expect(filterAvailableDispatchTrendsPresets({ retentionMs: 90 * dayMs }, nowMs)).toEqual([
+      '15m',
+      '1h',
+      '6h',
+      '24h',
+      '7d',
+    ])
+    expect(filterAvailableDispatchTrendsPresets({ retentionMs: 6 * hourMs }, nowMs)).toEqual([
+      '15m',
+      '1h',
+      '6h',
+    ])
+    expect(
+      filterAvailableDispatchTrendsPresets(
+        { retentionMs: 7 * dayMs, minTimestampMs: nowMs - 90 * 60 * 1_000 },
+        nowMs,
+      ),
+    ).toEqual(['15m', '1h'])
+    expect(filterAvailableDispatchTrendsPresets({ retentionMs: 5 * 60 * 1_000 }, nowMs)).toEqual(
+      [],
+    )
   })
 })
