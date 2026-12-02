@@ -105,7 +105,7 @@ export function DispatchTrendsControls({
     <>
       <form
         aria-label="Фильтры трендов"
-        className="grid flex-shrink-0 gap-2 border-b border-[#1f2a3d] bg-[#0a1220] p-3 text-sm text-[#cbd5e1] md:grid-cols-2 lg:grid-cols-[minmax(13rem,1.3fr)_minmax(16rem,1.6fr)_minmax(6.5rem,0.6fr)_auto] xl:grid-cols-[minmax(14rem,1.4fr)_minmax(18rem,auto)_minmax(6.5rem,0.55fr)_auto_auto_auto]"
+        className="grid flex-shrink-0 gap-2 border-b border-[#1f2a3d] bg-[#0a1220] p-3 text-sm text-[#cbd5e1] md:grid-cols-2 lg:grid-cols-[minmax(13rem,1.3fr)_minmax(16rem,1.6fr)_minmax(6.5rem,0.6fr)_auto] xl:grid-cols-[minmax(13rem,1.3fr)_minmax(18rem,1.7fr)_minmax(6.5rem,0.55fr)_auto_auto_auto]"
         onSubmit={(event) => {
           event.preventDefault()
           onRefresh()
@@ -211,9 +211,19 @@ export function DispatchTrendsControls({
           aria-pressed={followLive}
           disabled={!canFollowLive || isCatalogLoading}
           onClick={onToggleFollowLive}
-          className="min-h-9 self-end rounded border border-[#334155] px-3 text-sm disabled:cursor-not-allowed disabled:opacity-50"
+          className={`inline-flex min-h-9 items-center justify-center gap-2 self-end whitespace-nowrap rounded border px-3 text-sm font-medium transition disabled:cursor-not-allowed disabled:opacity-50 ${
+            followLive
+              ? 'border-[#38bdf8] bg-[#164e63] text-white'
+              : 'border-[#334155] bg-[#0f1929] text-[#cbd5e1] hover:border-[#38bdf8] hover:text-white'
+          }`}
         >
-          Follow Live
+          <span
+            aria-hidden="true"
+            className={`h-2 w-2 shrink-0 rounded-full ${
+              followLive ? 'animate-pulse bg-emerald-400' : 'bg-[#475569]'
+            }`}
+          />
+          <span>Follow Live</span>
         </button>
 
         <div className="flex min-w-0 flex-col justify-end gap-1">
@@ -221,14 +231,24 @@ export function DispatchTrendsControls({
             type="submit"
             data-testid="dispatch-trends-refresh"
             disabled={refreshDisabled}
-            className="inline-flex min-h-9 items-center justify-center gap-2 rounded border border-[#38bdf8] bg-[#0f172a] px-3 py-1.5 text-sm font-semibold text-[#e0f2fe] transition hover:bg-[#123049] disabled:cursor-not-allowed disabled:border-[#334155] disabled:text-[#64748b]"
+            className="inline-flex min-h-9 items-center justify-center gap-2 whitespace-nowrap rounded border border-[#38bdf8] bg-[#0f172a] px-3 py-1.5 text-sm font-semibold text-[#e0f2fe] transition hover:bg-[#123049] disabled:cursor-not-allowed disabled:border-[#334155] disabled:text-[#64748b]"
           >
             <RefreshCw
               size={16}
-              className={isHistoryLoading ? 'animate-spin' : undefined}
+              className={isHistoryLoading ? 'shrink-0 animate-spin' : 'shrink-0'}
               aria-hidden="true"
             />
-            <span>{isHistoryLoading ? 'Загрузка...' : 'Обновить тренды'}</span>
+            <span className="inline-grid place-items-center">
+              <span aria-hidden="true" className="invisible col-start-1 row-start-1">
+                Обновить тренды
+              </span>
+              <span aria-hidden="true" className="invisible col-start-1 row-start-1">
+                Загрузка...
+              </span>
+              <span className="col-start-1 row-start-1">
+                {isHistoryLoading ? 'Загрузка...' : 'Обновить тренды'}
+              </span>
+            </span>
           </button>
         </div>
 

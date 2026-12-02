@@ -373,12 +373,12 @@ export function DispatchTrendsChart({
     >
       <div className="flex flex-wrap items-start justify-between gap-3">
         <div className="flex min-w-0 flex-col gap-1">
-          <div className="flex items-center gap-2">
+          <div className="flex min-h-6 items-center gap-2">
             <h3 className="text-sm font-semibold text-white">History chart</h3>
             {isReloading ? (
               <span
                 data-testid="dispatch-trends-reloading-badge"
-                className="rounded border border-[#1e3a5f] bg-[#0c1d33] px-1.5 py-0.5 text-[11px] text-[#38bdf8]"
+                className="inline-flex items-center rounded border border-[#1e3a5f] bg-[#0c1d33] px-1.5 py-0.5 text-[11px] leading-none text-[#38bdf8]"
               >
                 Обновление…
               </span>
