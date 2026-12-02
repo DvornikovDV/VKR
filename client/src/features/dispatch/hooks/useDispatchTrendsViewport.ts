@@ -11,8 +11,12 @@ import {
   createDispatchTrendsDefaultFilter,
   createDispatchTrendsPresetRange,
   createDispatchTrendsRequestGuard,
+  DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+  DISPATCH_TRENDS_OVERSCAN_RATIO,
+  DISPATCH_TRENDS_PRESETS,
+  DISPATCH_TRENDS_RETENTION_MS,
+  filterAvailableDispatchTrendsPresets,
   isDispatchTrendsRequestCurrent,
-  parseDispatchTrendsLocalInput,
   projectDispatchTrendsHistoryResponse,
   type DispatchTrendsFilter,
   type DispatchTrendsLoadState,
@@ -21,8 +25,16 @@ import {
   type DispatchTrendsProjection,
   type DispatchTrendsRequestDescriptor,
   type DispatchTrendsRequestGuard,
+  type DispatchTrendsRetentionConfig,
   type DispatchTrendsViewportWindow,
 } from '@/features/dispatch/model/trends'
+import {
+  createTrendsCalendarShortcutRange,
+  getTrendsStepAvailability,
+  stepTrendsWindow,
+  type TrendsCalendarShortcut,
+  type TrendsStepDirection,
+} from '@/features/dispatch/model/trendsRangePicker'
 import {
   isViewportAnchoredToLiveEdge,
   resolveFollowLiveIntervalMs,
@@ -34,6 +46,7 @@ import {
 import type { DispatchWorkspaceContextSnapshot } from '@/features/dispatch/model/types'
 
 export type DispatchTrendsCatalogLoadState = 'idle' | 'loading' | 'ready' | 'error'
+export type DispatchTrendsQuickInterval = DispatchTrendsPreset | TrendsCalendarShortcut
 
 export const DISPATCH_TRENDS_RELOAD_DEBOUNCE_MS = 180
 
@@ -48,6 +61,7 @@ export interface UseDispatchTrendsViewportOptions {
   catalogStatus: DispatchTrendsCatalogLoadState
   metricOptions: readonly DispatchTrendsNumericMetricOption[]
   workspaceContext: DispatchWorkspaceContextSnapshot
+  retention?: DispatchTrendsRetentionConfig
   now?: () => number
 }
 
@@ -58,6 +72,10 @@ export interface UseDispatchTrendsViewportResult {
   filter: DispatchTrendsFilter
   viewportWindow: DispatchTrendsViewportWindow
   activePreset: DispatchTrendsPreset | null
+  availablePresets: DispatchTrendsPreset[]
+  retention: DispatchTrendsRetentionConfig
+  canStepBackward: boolean
+  canStepForward: boolean
   yScaleMode: DispatchTrendsYScaleMode
   manualYBounds: DispatchTrendsYBounds | null
   historyState: DispatchTrendsLoadState
@@ -66,9 +84,9 @@ export interface UseDispatchTrendsViewportResult {
   validationMessage: string | null
   displayProjection: DispatchTrendsProjection | null
   handleFilterChange: (patch: Partial<DispatchTrendsFilter>) => void
-  handleSelectPreset: (preset: DispatchTrendsPreset) => void
-  handleCommitRange: (startText: string, endText: string) => boolean
-  handleClearRangeError: () => void
+  handleSelectQuickInterval: (interval: DispatchTrendsQuickInterval) => void
+  handleCommitCustomRange: (nextWindow: DispatchTrendsViewportWindow) => void
+  handleStepRange: (direction: TrendsStepDirection) => void
   handleViewportXChange: (next: DispatchTrendsViewportWindow) => void
   handleYScaleChange: (mode: DispatchTrendsYScaleMode, bounds: DispatchTrendsYBounds | null) => void
   handleRefresh: () => void
@@ -102,15 +120,51 @@ function toSeriesContextKey(
   return `${edgeId}\u001f${deviceId}\u001f${metric}`
 }
 
-function resolveInitialWindow(filter: DispatchTrendsFilter): DispatchTrendsViewportWindow {
+function resolveEffectiveRetention(
+  retention?: DispatchTrendsRetentionConfig,
+): DispatchTrendsRetentionConfig {
+  if (retention === undefined) {
+    return { retentionMs: DISPATCH_TRENDS_RETENTION_MS }
+  }
+
+  return {
+    retentionMs:
+      retention.retentionMs === undefined ? DISPATCH_TRENDS_RETENTION_MS : retention.retentionMs,
+    ...(retention.minTimestampMs !== undefined ? { minTimestampMs: retention.minTimestampMs } : {}),
+  }
+}
+
+function resolveInitialWindow(
+  filter: DispatchTrendsFilter,
+  nowMs: number,
+  retention?: DispatchTrendsRetentionConfig,
+): DispatchTrendsViewportWindow {
   const parsedStart = parseIsoTime(filter.dateStart)
   const parsedEnd = parseIsoTime(filter.dateEnd)
 
   if (parsedStart !== null && parsedEnd !== null && parsedEnd > parsedStart) {
-    return { viewStart: parsedStart, viewEnd: parsedEnd }
+    return clampDispatchTrendsWindowToRetention(
+      parsedStart,
+      parsedEnd,
+      nowMs,
+      DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+      retention,
+    )
   }
 
-  return clampDispatchTrendsWindowToRetention(Number.NaN, Number.NaN)
+  return clampDispatchTrendsWindowToRetention(
+    Number.NaN,
+    Number.NaN,
+    nowMs,
+    DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+    retention,
+  )
+}
+
+function isPresetInterval(
+  interval: DispatchTrendsQuickInterval,
+): interval is DispatchTrendsPreset {
+  return (DISPATCH_TRENDS_PRESETS as readonly string[]).includes(interval)
 }
 
 function buildValidationMessage(
@@ -118,7 +172,6 @@ function buildValidationMessage(
   catalogStatus: DispatchTrendsCatalogLoadState,
   metricOptionsCount: number,
   workspaceContext: DispatchWorkspaceContextSnapshot,
-  rangeInputError: string | null,
 ): string | null {
   if (workspaceContext.status === 'loading') {
     return 'Контекст диспетчеризации еще загружается.'
@@ -146,10 +199,6 @@ function buildValidationMessage(
 
   if (!filter.deviceId || !filter.metric) {
     return 'Выберите числовую метрику телеметрии.'
-  }
-
-  if (rangeInputError) {
-    return rangeInputError
   }
 
   const dateStart = parseIsoTime(filter.dateStart)
@@ -183,27 +232,41 @@ function isValidMaxPoints(maxPoints: number): boolean {
 }
 
 /**
- * Manages interactive Trends viewport bounds, Y scale lock state, overscan
- * buffer tracking, and debounced AbortController history reloads locally.
+ * Manages interactive Trends viewport bounds, retention-aware stepping, Y scale lock state,
+ * overscan buffer tracking, and debounced AbortController history reloads locally.
  */
 export function useDispatchTrendsViewport({
   edgeId,
   catalogStatus,
   metricOptions,
   workspaceContext,
+  retention,
   now = Date.now,
 }: UseDispatchTrendsViewportOptions): UseDispatchTrendsViewportResult {
   const nowRef = useRef(now)
   nowRef.current = now
 
-  const [filter, setFilter] = useState<DispatchTrendsFilter>(() =>
-    createDispatchTrendsDefaultFilter(edgeId, new Date(nowRef.current())),
+  const resolvedRetention = useMemo(
+    () => resolveEffectiveRetention(retention),
+    [retention?.minTimestampMs, retention?.retentionMs],
   )
+  const resolvedRetentionRef = useRef(resolvedRetention)
+  resolvedRetentionRef.current = resolvedRetention
+
+  const [filter, setFilter] = useState<DispatchTrendsFilter>(() => {
+    const initialNowMs = nowRef.current()
+    const baseFilter = createDispatchTrendsDefaultFilter(edgeId, new Date(initialNowMs))
+    const initialWindow = resolveInitialWindow(baseFilter, initialNowMs, resolvedRetention)
+    return {
+      ...baseFilter,
+      dateStart: new Date(initialWindow.viewStart).toISOString(),
+      dateEnd: new Date(initialWindow.viewEnd).toISOString(),
+    }
+  })
   const [viewportWindow, setViewportWindow] = useState<DispatchTrendsViewportWindow>(() =>
-    resolveInitialWindow(filter),
+    resolveInitialWindow(filter, nowRef.current(), resolvedRetention),
   )
   const [activePreset, setActivePreset] = useState<DispatchTrendsPreset | null>('1h')
-  const [rangeInputError, setRangeInputError] = useState<string | null>(null)
   const [yScaleMode, setYScaleMode] = useState<DispatchTrendsYScaleMode>('auto')
   const [manualYBounds, setManualYBounds] = useState<DispatchTrendsYBounds | null>(null)
   const [historyState, setHistoryState] = useState<DispatchTrendsLoadState>('idle')
@@ -216,7 +279,15 @@ export function useDispatchTrendsViewport({
   const debounceTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const liveTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null)
   const followLiveRef = useRef(false)
-  const executeFetchRef = useRef<((window: DispatchTrendsViewportWindow, max: number, filter: DispatchTrendsFilter, now?: number) => Promise<void>) | null>(null)
+  const executeFetchRef = useRef<
+    | ((
+        window: DispatchTrendsViewportWindow,
+        max: number,
+        filter: DispatchTrendsFilter,
+        now?: number,
+      ) => Promise<void>)
+    | null
+  >(null)
   const abortControllerRef = useRef<AbortController | null>(null)
   const inFlightMaxPointsRef = useRef<number | null>(null)
   const historyRequestIdRef = useRef(0)
@@ -226,17 +297,11 @@ export function useDispatchTrendsViewport({
   const hasLoadedSeriesRef = useRef(false)
   const filterRef = useRef(filter)
   const viewportWindowRef = useRef(viewportWindow)
-  const rangeInputErrorRef = useRef(rangeInputError)
+  const previousEdgeIdRef = useRef<string | null>(edgeId)
 
   projectionRef.current = projection
   filterRef.current = filter
   viewportWindowRef.current = viewportWindow
-  rangeInputErrorRef.current = rangeInputError
-
-  const updateRangeInputError = useCallback((nextError: string | null) => {
-    rangeInputErrorRef.current = nextError
-    setRangeInputError(nextError)
-  }, [])
 
   const seriesContextKey = toSeriesContextKey(edgeId, filter.deviceId, filter.metric)
   const activeSeriesKeyRef = useRef<string | null>(seriesContextKey)
@@ -258,21 +323,70 @@ export function useDispatchTrendsViewport({
     inFlightMaxPointsRef.current = null
   }, [])
 
+  const pauseFollowLive = useCallback(() => {
+    if (followLiveRef.current) {
+      followLiveRef.current = false
+      setFollowLive(false)
+    }
+    if (liveTimerRef.current !== null) {
+      clearTimeout(liveTimerRef.current)
+      liveTimerRef.current = null
+    }
+  }, [])
+
+  const applyCommittedWindow = useCallback(
+    (
+      nextWindow: DispatchTrendsViewportWindow,
+      nextPreset: DispatchTrendsPreset | null,
+      shouldPauseFollowLive: boolean,
+    ): DispatchTrendsFilter => {
+      if (shouldPauseFollowLive) {
+        pauseFollowLive()
+      }
+
+      const nextFilter: DispatchTrendsFilter = {
+        ...filterRef.current,
+        edgeId,
+        dateStart: new Date(nextWindow.viewStart).toISOString(),
+        dateEnd: new Date(nextWindow.viewEnd).toISOString(),
+      }
+      filterRef.current = nextFilter
+      viewportWindowRef.current = nextWindow
+      setActivePreset(nextPreset)
+      setFilter(nextFilter)
+      setViewportWindow(nextWindow)
+      return nextFilter
+    },
+    [edgeId, pauseFollowLive],
+  )
+
   const scheduleLiveTick = useCallback((spanMs: number) => {
     if (liveTimerRef.current !== null) clearTimeout(liveTimerRef.current)
     liveTimerRef.current = setTimeout(() => {
       liveTimerRef.current = null
       if (!followLiveRef.current || document.visibilityState === 'hidden') return
       const nowMs = nowRef.current()
-      const nextWindow = { viewStart: nowMs - spanMs, viewEnd: nowMs }
+      const nextWindow = clampDispatchTrendsWindowToRetention(
+        nowMs - spanMs,
+        nowMs,
+        nowMs,
+        DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+        resolvedRetentionRef.current,
+      )
       viewportWindowRef.current = nextWindow
       setViewportWindow(nextWindow)
-      const nextFilter = { ...filterRef.current, dateStart: new Date(nextWindow.viewStart).toISOString(), dateEnd: new Date(nowMs).toISOString() }
+      const nextFilter = {
+        ...filterRef.current,
+        dateStart: new Date(nextWindow.viewStart).toISOString(),
+        dateEnd: new Date(nextWindow.viewEnd).toISOString(),
+      }
       filterRef.current = nextFilter
       setFilter(nextFilter)
       if (isValidMaxPoints(nextFilter.maxPoints)) {
         void executeFetchRef.current?.(nextWindow, nextFilter.maxPoints, nextFilter, nowMs)
-      } else scheduleLiveTick(spanMs)
+      } else {
+        scheduleLiveTick(spanMs)
+      }
     }, resolveFollowLiveIntervalMs(spanMs))
   }, [])
 
@@ -288,10 +402,9 @@ export function useDispatchTrendsViewport({
     setHistoryState('idle')
     setIsReloading(false)
     setHistoryError(null)
-    updateRangeInputError(null)
     setYScaleMode('auto')
     setManualYBounds(null)
-  }, [cancelPendingOperations, updateRangeInputError])
+  }, [cancelPendingOperations])
 
   useEffect(() => {
     mountedRef.current = true
@@ -325,13 +438,19 @@ export function useDispatchTrendsViewport({
       const currentWindow = viewportWindowRef.current
       const spanMs = currentWindow.viewEnd - currentWindow.viewStart
       const nowMs = nowRef.current()
-      const nextWindow = { viewStart: nowMs - spanMs, viewEnd: nowMs }
+      const nextWindow = clampDispatchTrendsWindowToRetention(
+        nowMs - spanMs,
+        nowMs,
+        nowMs,
+        DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+        resolvedRetentionRef.current,
+      )
       viewportWindowRef.current = nextWindow
       setViewportWindow(nextWindow)
       const nextFilter = {
         ...filterRef.current,
         dateStart: new Date(nextWindow.viewStart).toISOString(),
-        dateEnd: new Date(nowMs).toISOString(),
+        dateEnd: new Date(nextWindow.viewEnd).toISOString(),
       }
       filterRef.current = nextFilter
       setFilter(nextFilter)
@@ -354,10 +473,23 @@ export function useDispatchTrendsViewport({
   }, [followLive, scheduleLiveTick, seriesContextKey])
 
   useEffect(() => {
+    if (previousEdgeIdRef.current === edgeId) {
+      return
+    }
+    previousEdgeIdRef.current = edgeId
     resetSeriesSession()
-    const nextFilter = createDispatchTrendsDefaultFilter(edgeId, new Date(nowRef.current()))
-    setFilter(nextFilter)
-    setViewportWindow(resolveInitialWindow(nextFilter))
+    const nowMs = nowRef.current()
+    const baseFilter = createDispatchTrendsDefaultFilter(edgeId, new Date(nowMs))
+    const nextWindow = resolveInitialWindow(baseFilter, nowMs, resolvedRetentionRef.current)
+    const syncedFilter: DispatchTrendsFilter = {
+      ...baseFilter,
+      dateStart: new Date(nextWindow.viewStart).toISOString(),
+      dateEnd: new Date(nextWindow.viewEnd).toISOString(),
+    }
+    filterRef.current = syncedFilter
+    viewportWindowRef.current = nextWindow
+    setFilter(syncedFilter)
+    setViewportWindow(nextWindow)
     setActivePreset('1h')
   }, [edgeId, resetSeriesSession])
 
@@ -380,15 +512,8 @@ export function useDispatchTrendsViewport({
   }, [filter.deviceId, filter.metric, metricOptions, resetSeriesSession])
 
   const validationMessage = useMemo(
-    () =>
-      buildValidationMessage(
-        filter,
-        catalogStatus,
-        metricOptions.length,
-        workspaceContext,
-        rangeInputError,
-      ),
-    [catalogStatus, filter, metricOptions.length, rangeInputError, workspaceContext],
+    () => buildValidationMessage(filter, catalogStatus, metricOptions.length, workspaceContext),
+    [catalogStatus, filter, metricOptions.length, workspaceContext],
   )
 
   const canQueryContext =
@@ -418,6 +543,8 @@ export function useDispatchTrendsViewport({
         targetWindow.viewStart,
         targetWindow.viewEnd,
         fetchNowMs,
+        DISPATCH_TRENDS_OVERSCAN_RATIO,
+        resolvedRetentionRef.current,
       )
       const descriptor: DispatchTrendsRequestDescriptor = {
         edgeId: targetFilter.edgeId,
@@ -548,15 +675,10 @@ export function useDispatchTrendsViewport({
   executeFetchRef.current = executeFetch
 
   const syncBackgroundReload = useCallback(
-    (
-      targetWindow: DispatchTrendsViewportWindow,
-      targetFilter: DispatchTrendsFilter,
-      hasRangeError: boolean,
-    ) => {
+    (targetWindow: DispatchTrendsViewportWindow, targetFilter: DispatchTrendsFilter) => {
       const dateStart = parseIsoTime(targetFilter.dateStart)
       const dateEnd = parseIsoTime(targetFilter.dateEnd)
-      const hasValidRange =
-        !hasRangeError && dateStart !== null && dateEnd !== null && dateStart < dateEnd
+      const hasValidRange = dateStart !== null && dateEnd !== null && dateStart < dateEnd
 
       if (
         !canQueryContext ||
@@ -647,134 +769,128 @@ export function useDispatchTrendsViewport({
       }
 
       if (patch.maxPoints !== undefined) {
-        syncBackgroundReload(
-          viewportWindowRef.current,
-          nextFilter,
-          rangeInputErrorRef.current !== null,
-        )
+        syncBackgroundReload(viewportWindowRef.current, nextFilter)
       }
     },
     [edgeId, resetSeriesSession, syncBackgroundReload],
   )
 
-  const handleSelectPreset = useCallback(
-    (preset: DispatchTrendsPreset) => {
-      const nowMs = nowRef.current()
-      const range = createDispatchTrendsPresetRange(preset, nowMs)
-      const nextWindow: DispatchTrendsViewportWindow = {
-        viewStart: Date.parse(range.dateStart),
-        viewEnd: Date.parse(range.dateEnd),
-      }
-      const nextFilter: DispatchTrendsFilter = {
-        ...filterRef.current,
-        edgeId,
-        dateStart: range.dateStart,
-        dateEnd: range.dateEnd,
-      }
-
-      filterRef.current = nextFilter
-      viewportWindowRef.current = nextWindow
-      updateRangeInputError(null)
-      setActivePreset(preset)
-      setFilter(nextFilter)
-      setViewportWindow(nextWindow)
-
+  const maybeFetchCommittedWindow = useCallback(
+    (
+      nextWindow: DispatchTrendsViewportWindow,
+      nextFilter: DispatchTrendsFilter,
+      nowMs: number,
+    ) => {
       if (
         canQueryContext &&
         nextFilter.deviceId &&
         nextFilter.metric &&
-        isValidMaxPoints(nextFilter.maxPoints)
+        isValidMaxPoints(nextFilter.maxPoints) &&
+        (projectionRef.current !== null || hasLoadedSeriesRef.current)
       ) {
         void executeFetch(nextWindow, nextFilter.maxPoints, nextFilter, nowMs)
       }
     },
-    [canQueryContext, edgeId, executeFetch, updateRangeInputError],
+    [canQueryContext, executeFetch],
   )
 
-  const handleCommitRange = useCallback(
-    (startText: string, endText: string): boolean => {
-      const startMs = parseDispatchTrendsLocalInput(startText)
-      const endMs = parseDispatchTrendsLocalInput(endText)
-
-      if (startMs === null || endMs === null) {
-        updateRangeInputError('Введите даты в формате YYYY-MM-DD HH:mm[:ss].')
-        return false
-      }
-
-      if (startMs >= endMs) {
-        updateRangeInputError('Дата начала должна быть раньше даты окончания.')
-        return false
-      }
-
+  const handleSelectQuickInterval = useCallback(
+    (interval: DispatchTrendsQuickInterval) => {
       const nowMs = nowRef.current()
-      const clamped = clampDispatchTrendsWindowToRetention(startMs, endMs, nowMs)
-      followLiveRef.current = false
-      setFollowLive(false)
-      if (liveTimerRef.current !== null) {
-        clearTimeout(liveTimerRef.current)
-        liveTimerRef.current = null
-      }
-      const nextFilter: DispatchTrendsFilter = {
-        ...filterRef.current,
-        edgeId,
-        dateStart: new Date(clamped.viewStart).toISOString(),
-        dateEnd: new Date(clamped.viewEnd).toISOString(),
+      const activeRetention = resolvedRetentionRef.current
+
+      if (isPresetInterval(interval)) {
+        const range = createDispatchTrendsPresetRange(interval, nowMs)
+        const nextWindow = clampDispatchTrendsWindowToRetention(
+          Date.parse(range.dateStart),
+          Date.parse(range.dateEnd),
+          nowMs,
+          DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+          activeRetention,
+        )
+        const nextFilter = applyCommittedWindow(nextWindow, interval, false)
+        maybeFetchCommittedWindow(nextWindow, nextFilter, nowMs)
+        return
       }
 
-      filterRef.current = nextFilter
-      viewportWindowRef.current = clamped
-      updateRangeInputError(null)
-      setActivePreset(null)
-      setFilter(nextFilter)
-      setViewportWindow(clamped)
+      const shortcutRange = createTrendsCalendarShortcutRange({
+        shortcut: interval,
+        nowMs,
+        retention: activeRetention,
+      })
+      if (!shortcutRange.available) {
+        return
+      }
+
+      const nextWindow: DispatchTrendsViewportWindow = {
+        viewStart: shortcutRange.viewStart,
+        viewEnd: shortcutRange.viewEnd,
+      }
+      const nextFilter = applyCommittedWindow(nextWindow, null, true)
+      maybeFetchCommittedWindow(nextWindow, nextFilter, nowMs)
+    },
+    [applyCommittedWindow, maybeFetchCommittedWindow],
+  )
+
+  const handleCommitCustomRange = useCallback(
+    (nextWindow: DispatchTrendsViewportWindow) => {
+      const nowMs = nowRef.current()
+      const clamped = clampDispatchTrendsWindowToRetention(
+        nextWindow.viewStart,
+        nextWindow.viewEnd,
+        nowMs,
+        DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+        resolvedRetentionRef.current,
+      )
+      const nextFilter = applyCommittedWindow(clamped, null, true)
+      maybeFetchCommittedWindow(clamped, nextFilter, nowMs)
+    },
+    [applyCommittedWindow, maybeFetchCommittedWindow],
+  )
+
+  const handleStepRange = useCallback(
+    (direction: TrendsStepDirection) => {
+      const nowMs = nowRef.current()
+      const currentWindow = viewportWindowRef.current
+      const activeRetention = resolvedRetentionRef.current
+      const availability = getTrendsStepAvailability({
+        viewStart: currentWindow.viewStart,
+        viewEnd: currentWindow.viewEnd,
+        nowMs,
+        retention: activeRetention,
+        followLive: followLiveRef.current,
+      })
 
       if (
-        canQueryContext &&
-        nextFilter.deviceId &&
-        nextFilter.metric &&
-        isValidMaxPoints(nextFilter.maxPoints)
+        (direction === 'backward' && !availability.canStepBackward) ||
+        (direction === 'forward' && !availability.canStepForward)
       ) {
-        void executeFetch(clamped, nextFilter.maxPoints, nextFilter, nowMs)
+        return
       }
 
-      return true
+      const nextWindow = stepTrendsWindow({
+        direction,
+        viewStart: currentWindow.viewStart,
+        viewEnd: currentWindow.viewEnd,
+        nowMs,
+        retention: activeRetention,
+        followLive: followLiveRef.current,
+      })
+      const nextFilter = applyCommittedWindow(nextWindow, null, direction === 'backward')
+      syncBackgroundReload(nextWindow, nextFilter)
     },
-    [canQueryContext, edgeId, executeFetch, updateRangeInputError],
+    [applyCommittedWindow, syncBackgroundReload],
   )
-
-  const handleClearRangeError = useCallback(() => {
-    updateRangeInputError(null)
-  }, [updateRangeInputError])
 
   const handleViewportXChange = useCallback(
     (nextWindow: DispatchTrendsViewportWindow) => {
       const currentWindow = viewportWindowRef.current
-      if (
+      const shouldPauseFollowLive =
         followLiveRef.current &&
         !isViewportAnchoredToLiveEdge({ nextWindow, currentWindow, nowMs: nowRef.current() })
-      ) {
-        followLiveRef.current = false
-        setFollowLive(false)
-        if (liveTimerRef.current !== null) {
-          clearTimeout(liveTimerRef.current)
-          liveTimerRef.current = null
-        }
-      }
-      const nextFilter: DispatchTrendsFilter = {
-        ...filterRef.current,
-        edgeId,
-        dateStart: new Date(nextWindow.viewStart).toISOString(),
-        dateEnd: new Date(nextWindow.viewEnd).toISOString(),
-      }
+      const nextFilter = applyCommittedWindow(nextWindow, null, shouldPauseFollowLive)
 
-      filterRef.current = nextFilter
-      viewportWindowRef.current = nextWindow
-      updateRangeInputError(null)
-      setActivePreset(null)
-      setFilter(nextFilter)
-      setViewportWindow(nextWindow)
-
-      syncBackgroundReload(nextWindow, nextFilter, false)
+      syncBackgroundReload(nextWindow, nextFilter)
       if (followLiveRef.current) {
         const loadedSeries = projectionRef.current?.response.series ?? []
         const visibleCount = sliceSeriesToVisibleWindow(
@@ -797,7 +913,7 @@ export function useDispatchTrendsViewport({
         }
       }
     },
-    [edgeId, scheduleLiveTick, syncBackgroundReload, updateRangeInputError],
+    [applyCommittedWindow, scheduleLiveTick, syncBackgroundReload],
   )
 
   const handleYScaleChange = useCallback(
@@ -825,10 +941,20 @@ export function useDispatchTrendsViewport({
     const current = viewportWindowRef.current
     const spanMs = current.viewEnd - current.viewStart
     const nowMs = nowRef.current()
-    const nextWindow = { viewStart: nowMs - spanMs, viewEnd: nowMs }
+    const nextWindow = clampDispatchTrendsWindowToRetention(
+      nowMs - spanMs,
+      nowMs,
+      nowMs,
+      DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+      resolvedRetentionRef.current,
+    )
     viewportWindowRef.current = nextWindow
     setViewportWindow(nextWindow)
-    const nextFilter = { ...filterRef.current, dateStart: new Date(nextWindow.viewStart).toISOString(), dateEnd: new Date(nowMs).toISOString() }
+    const nextFilter = {
+      ...filterRef.current,
+      dateStart: new Date(nextWindow.viewStart).toISOString(),
+      dateEnd: new Date(nextWindow.viewEnd).toISOString(),
+    }
     filterRef.current = nextFilter
     setFilter(nextFilter)
     if (document.visibilityState !== 'hidden') {
@@ -847,6 +973,16 @@ export function useDispatchTrendsViewport({
     [filter.valueMode, projection],
   )
 
+  const renderNowMs = nowRef.current()
+  const stepAvailability = getTrendsStepAvailability({
+    viewStart: viewportWindow.viewStart,
+    viewEnd: viewportWindow.viewEnd,
+    nowMs: renderNowMs,
+    retention: resolvedRetention,
+    followLive,
+  })
+  const availablePresets = filterAvailableDispatchTrendsPresets(resolvedRetention, renderNowMs)
+
   return {
     followLive,
     canFollowLive: canQueryContext && Boolean(filter.deviceId && filter.metric),
@@ -854,6 +990,10 @@ export function useDispatchTrendsViewport({
     filter,
     viewportWindow,
     activePreset,
+    availablePresets,
+    retention: resolvedRetention,
+    canStepBackward: stepAvailability.canStepBackward,
+    canStepForward: stepAvailability.canStepForward,
     yScaleMode,
     manualYBounds,
     historyState,
@@ -862,9 +1002,9 @@ export function useDispatchTrendsViewport({
     validationMessage,
     displayProjection,
     handleFilterChange,
-    handleSelectPreset,
-    handleCommitRange,
-    handleClearRangeError,
+    handleSelectQuickInterval,
+    handleCommitCustomRange,
+    handleStepRange,
     handleViewportXChange,
     handleYScaleChange,
     handleRefresh,

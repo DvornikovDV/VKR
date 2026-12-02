@@ -8,13 +8,18 @@ import {
   useDispatchTrendsViewport,
   type DispatchTrendsCatalogLoadState,
 } from '@/features/dispatch/hooks/useDispatchTrendsViewport'
-import { selectDispatchTrendsNumericMetricOptions } from '@/features/dispatch/model/trends'
+import {
+  selectDispatchTrendsNumericMetricOptions,
+  type DispatchTrendsRetentionConfig,
+} from '@/features/dispatch/model/trends'
 import type { DispatchWorkspaceContextSnapshot } from '@/features/dispatch/model/types'
 import { getErrorDisplayMessage } from '@/shared/api/errorMessages'
 
 interface DispatchTrendsTabProps {
   workspaceContext: DispatchWorkspaceContextSnapshot
   className?: string
+  retention?: DispatchTrendsRetentionConfig
+  now?: () => number
 }
 
 function isCatalogForSelectedEdge(
@@ -27,6 +32,8 @@ function isCatalogForSelectedEdge(
 export function DispatchTrendsTab({
   workspaceContext,
   className,
+  retention,
+  now,
 }: DispatchTrendsTabProps) {
   const selectedEdgeId = workspaceContext.selection.edgeId
   const [catalog, setCatalog] = useState<EdgeCapabilitiesCatalogSnapshot | null>(null)
@@ -114,6 +121,10 @@ export function DispatchTrendsTab({
     handleFollowLiveToggle,
     viewportWindow,
     activePreset,
+    availablePresets,
+    retention: effectiveRetention,
+    canStepBackward,
+    canStepForward,
     yScaleMode,
     manualYBounds,
     historyState,
@@ -122,9 +133,9 @@ export function DispatchTrendsTab({
     validationMessage,
     displayProjection,
     handleFilterChange,
-    handleSelectPreset,
-    handleCommitRange,
-    handleClearRangeError,
+    handleSelectQuickInterval,
+    handleCommitCustomRange,
+    handleStepRange,
     handleViewportXChange,
     handleYScaleChange,
     handleRefresh,
@@ -133,6 +144,8 @@ export function DispatchTrendsTab({
     catalogStatus,
     metricOptions,
     workspaceContext,
+    retention,
+    now,
   })
 
   const boundedError = historyError ?? catalogError
@@ -152,19 +165,25 @@ export function DispatchTrendsTab({
     >
       <DispatchTrendsControls
         filter={filter}
+        viewportWindow={viewportWindow}
         metricOptions={metricOptions}
         activePreset={activePreset}
+        availablePresets={availablePresets}
+        retention={effectiveRetention}
+        canStepBackward={canStepBackward}
+        canStepForward={canStepForward}
         validationMessage={validationMessage}
         isCatalogLoading={catalogStatus === 'loading'}
         isHistoryLoading={historyState === 'loading' || isReloading}
         onFilterChange={handleFilterChange}
-        onSelectPreset={handleSelectPreset}
-        onCommitRange={handleCommitRange}
-        onClearRangeError={handleClearRangeError}
+        onSelectQuickInterval={handleSelectQuickInterval}
+        onCommitCustomRange={handleCommitCustomRange}
+        onStepRange={handleStepRange}
         onRefresh={handleRefresh}
         followLive={followLive}
         canFollowLive={canFollowLive}
         onToggleFollowLive={handleFollowLiveToggle}
+        now={now}
       />
 
       {boundedError ? (
