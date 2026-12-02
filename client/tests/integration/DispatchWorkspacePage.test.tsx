@@ -1349,7 +1349,8 @@ describe('DispatchWorkspacePage routing', () => {
       await user.selectOptions(metricSelect, 'boiler-1:temperature')
       await user.click(screen.getByTestId('dispatch-trends-refresh'))
       await waitFor(() => expect(historyRequests).toHaveLength(1))
-      await user.click(screen.getByRole('button', { name: '15m' }))
+      await user.click(screen.getByRole('button', { name: 'Выбор диапазона времени' }))
+      await user.click(within(screen.getByRole('dialog')).getByRole('button', { name: '15m' }))
       await waitFor(() => expect(historyRequests).toHaveLength(2))
 
       vi.useFakeTimers()

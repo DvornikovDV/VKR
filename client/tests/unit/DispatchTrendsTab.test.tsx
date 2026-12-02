@@ -105,6 +105,11 @@ function createHistoryResponse(
   }
 }
 
+async function selectQuickPresetFromToolbar(preset: string) {
+  await userEvent.click(screen.getByRole('button', { name: 'Выбор диапазона времени' }))
+  await userEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: preset }))
+}
+
 describe('DispatchTrendsTab', () => {
   beforeEach(() => {
     vi.mocked(getEdgeServerCatalog).mockReset()
@@ -243,7 +248,7 @@ describe('DispatchTrendsTab', () => {
     })
   })
 
-  it('supports interval presets (15m..7d), explicit-commit 24h Start/End (Enter/blur), and invalid input guard', async () => {
+  it('supports interval presets (15m..7d), explicit-commit 24h Start/End (Enter/Применить), and invalid input guard', async () => {
     vi.mocked(getEdgeServerCatalog).mockResolvedValue({
       edgeServerId: 'edge-1',
       telemetry: [
@@ -271,19 +276,28 @@ describe('DispatchTrendsTab', () => {
       expect(getTelemetryHistory).toHaveBeenCalledTimes(1)
     })
 
+    const trigger = screen.getByRole('button', { name: 'Выбор диапазона времени' })
+    await userEvent.click(trigger)
+    const initialDialog = screen.getByRole('dialog')
+
     for (const preset of ['15m', '1h', '6h', '24h', '7d']) {
-      expect(screen.getByRole('button', { name: preset })).toBeInTheDocument()
+      expect(within(initialDialog).getByRole('button', { name: preset })).toBeInTheDocument()
     }
 
-    const startInput = screen.getByRole('textbox', { name: 'Дата начала' }) as HTMLInputElement
-    const endInput = screen.getByRole('textbox', { name: 'Дата окончания' }) as HTMLInputElement
-    expect(startInput.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
-    expect(endInput.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+    const initialStartInput = within(initialDialog).getByRole('textbox', {
+      name: 'Начало',
+    }) as HTMLInputElement
+    const initialEndInput = within(initialDialog).getByRole('textbox', {
+      name: 'Конец',
+    }) as HTMLInputElement
+    expect(initialStartInput.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+    expect(initialEndInput.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
 
-    await userEvent.click(screen.getByRole('button', { name: '6h' }))
+    await userEvent.click(within(initialDialog).getByRole('button', { name: '6h' }))
     await waitFor(() => {
       expect(getTelemetryHistory).toHaveBeenCalledTimes(2)
     })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     const presetCall = vi.mocked(getTelemetryHistory).mock.calls[1]
     expect(presetCall[1]).toEqual(expect.objectContaining({ signal: expect.any(AbortSignal) }))
     const presetSpanMs = Date.parse(presetCall[0].date_end) - Date.parse(presetCall[0].date_start)
@@ -295,16 +309,22 @@ describe('DispatchTrendsTab', () => {
     const customStartText = formatDispatchTrendsLocalInput(customStartMs)
     const customEndText = formatDispatchTrendsLocalInput(customEndMs)
 
-    await userEvent.clear(startInput)
-    await userEvent.type(startInput, customStartText)
-    await userEvent.clear(endInput)
-    await userEvent.type(endInput, customEndText.slice(0, -1))
+    await userEvent.click(trigger)
+    const enterDialog = screen.getByRole('dialog')
+    const enterStartInput = within(enterDialog).getByRole('textbox', { name: 'Начало' })
+    const enterEndInput = within(enterDialog).getByRole('textbox', { name: 'Конец' })
+
+    await userEvent.clear(enterStartInput)
+    await userEvent.type(enterStartInput, customStartText)
+    await userEvent.clear(enterEndInput)
+    await userEvent.type(enterEndInput, customEndText.slice(0, -1))
     expect(getTelemetryHistory).toHaveBeenCalledTimes(2)
 
-    await userEvent.type(endInput, `${customEndText.slice(-1)}{Enter}`)
+    await userEvent.type(enterEndInput, `${customEndText.slice(-1)}{Enter}`)
     await waitFor(() => {
       expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
     })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     const enterCall = vi.mocked(getTelemetryHistory).mock.calls[2]
     expect(enterCall[0]).toEqual(
       expect.objectContaining({
@@ -314,26 +334,35 @@ describe('DispatchTrendsTab', () => {
     )
     expect(enterCall[1]).toEqual(expect.objectContaining({ signal: expect.any(AbortSignal) }))
 
-    const blurStartMs = nowMs - 3 * 60 * 60 * 1_000
-    await userEvent.clear(startInput)
-    await userEvent.type(startInput, formatDispatchTrendsLocalInput(blurStartMs))
+    const applyStartMs = nowMs - 3 * 60 * 60 * 1_000
+    await userEvent.click(trigger)
+    const applyDialog = screen.getByRole('dialog')
+    const applyStartInput = within(applyDialog).getByRole('textbox', { name: 'Начало' })
+    await userEvent.clear(applyStartInput)
+    await userEvent.type(applyStartInput, formatDispatchTrendsLocalInput(applyStartMs))
+    fireEvent.blur(applyStartInput)
     expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
-    fireEvent.blur(startInput)
+    expect(screen.getByRole('dialog')).toBeInTheDocument()
 
+    await userEvent.click(within(applyDialog).getByRole('button', { name: 'Применить' }))
     await waitFor(() => {
       expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
     })
-    const blurCall = vi.mocked(getTelemetryHistory).mock.calls[3]
-    expect(blurCall[0]).toEqual(
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+    const applyCall = vi.mocked(getTelemetryHistory).mock.calls[3]
+    expect(applyCall[0]).toEqual(
       expect.objectContaining({
-        date_start: new Date(blurStartMs - 30 * 60 * 1_000).toISOString(),
+        date_start: new Date(applyStartMs - 30 * 60 * 1_000).toISOString(),
         date_end: new Date(customEndMs + 30 * 60 * 1_000).toISOString(),
       }),
     )
 
-    await userEvent.clear(startInput)
-    await userEvent.type(startInput, 'not-a-valid-date{Enter}')
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
+    await userEvent.click(trigger)
+    const invalidDialog = screen.getByRole('dialog')
+    const invalidStartInput = within(invalidDialog).getByRole('textbox', { name: 'Начало' })
+    await userEvent.clear(invalidStartInput)
+    await userEvent.type(invalidStartInput, 'not-a-valid-date{Enter}')
+    expect(await within(invalidDialog).findByRole('alert')).toBeInTheDocument()
     expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
   })
 
@@ -524,52 +553,82 @@ describe('DispatchTrendsTab', () => {
     await userEvent.click(screen.getByRole('button', { name: 'Обновить тренды' }))
     expect(await screen.findByTestId('dispatch-trends-chart')).toBeInTheDocument()
 
-    const startInput = screen.getByRole('textbox', { name: 'Дата начала' }) as HTMLInputElement
-    const endInput = screen.getByRole('textbox', { name: 'Дата окончания' }) as HTMLInputElement
+    const trigger = screen.getByRole('button', { name: 'Выбор диапазона времени' })
     const minuteNowMs = Math.floor(Date.now() / 60_000) * 60_000
     const fullStart = formatDispatchTrendsLocalInput(minuteNowMs - 2 * 60 * 60 * 1_000)
     const fullEnd = formatDispatchTrendsLocalInput(minuteNowMs - 60 * 60 * 1_000)
 
-    await userEvent.clear(startInput)
-    await userEvent.type(startInput, fullStart)
-    await userEvent.clear(endInput)
-    await userEvent.type(endInput, `${fullEnd}{Enter}`)
+    await userEvent.click(trigger)
+    const firstDialog = screen.getByRole('dialog')
+    const firstStartInput = within(firstDialog).getByRole('textbox', { name: 'Начало' })
+    const firstEndInput = within(firstDialog).getByRole('textbox', { name: 'Конец' })
+    await userEvent.clear(firstStartInput)
+    await userEvent.type(firstStartInput, fullStart)
+    await userEvent.clear(firstEndInput)
+    await userEvent.type(firstEndInput, `${fullEnd}{Enter}`)
     await waitFor(() => {
       expect(getTelemetryHistory).toHaveBeenCalledTimes(2)
     })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
-    await userEvent.clear(startInput)
-    await userEvent.type(startInput, `${fullStart.slice(0, 16)}{Enter}`)
+    await userEvent.click(trigger)
+    const hhmmDialog = screen.getByRole('dialog')
+    const hhmmStartInput = within(hhmmDialog).getByRole('textbox', { name: 'Начало' })
+    await userEvent.clear(hhmmStartInput)
+    await userEvent.type(hhmmStartInput, `${fullStart.slice(0, 16)}{Enter}`)
     await waitFor(() => {
       expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
     })
-    expect(startInput.value).toBe(fullStart)
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
-    fireEvent.blur(startInput)
+    await userEvent.click(trigger)
+    const reopenedDialog = screen.getByRole('dialog')
+    const reopenedStartInput = within(reopenedDialog).getByRole('textbox', {
+      name: 'Начало',
+    }) as HTMLInputElement
+    expect(reopenedStartInput.value).toBe(fullStart)
+
+    fireEvent.blur(reopenedStartInput)
     await new Promise((resolve) => setTimeout(resolve, 30))
     expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
 
-    await userEvent.clear(startInput)
-    await userEvent.type(startInput, formatDispatchTrendsLocalInput(minuteNowMs - 4 * 60 * 60 * 1_000))
-    await userEvent.click(screen.getByRole('button', { name: '6h' }))
+    await userEvent.clear(reopenedStartInput)
+    await userEvent.type(
+      reopenedStartInput,
+      formatDispatchTrendsLocalInput(minuteNowMs - 4 * 60 * 60 * 1_000),
+    )
+    await userEvent.click(within(reopenedDialog).getByRole('button', { name: '6h' }))
     await waitFor(() => {
       expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
     })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: '1h' }))
+    await selectQuickPresetFromToolbar('1h')
     await waitFor(() => {
       expect(getTelemetryHistory).toHaveBeenCalledTimes(5)
     })
-    await userEvent.clear(startInput)
-    await userEvent.type(startInput, 'not-a-valid-date{Enter}')
-    expect(await screen.findByRole('alert')).toBeInTheDocument()
 
-    await userEvent.click(screen.getByRole('button', { name: '1h' }))
+    await userEvent.click(trigger)
+    const invalidDialog = screen.getByRole('dialog')
+    const invalidStartInput = within(invalidDialog).getByRole('textbox', { name: 'Начало' })
+    await userEvent.clear(invalidStartInput)
+    await userEvent.type(invalidStartInput, 'not-a-valid-date{Enter}')
+    expect(await within(invalidDialog).findByRole('alert')).toBeInTheDocument()
+
+    await userEvent.click(within(invalidDialog).getByRole('button', { name: '1h' }))
     await waitFor(() => {
       expect(getTelemetryHistory).toHaveBeenCalledTimes(6)
     })
+    expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
     expect(screen.queryByRole('alert')).not.toBeInTheDocument()
-    expect(startInput.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
+
+    await userEvent.click(trigger)
+    const resetDialog = screen.getByRole('dialog')
+    const resetStartInput = within(resetDialog).getByRole('textbox', {
+      name: 'Начало',
+    }) as HTMLInputElement
+    expect(within(resetDialog).queryByRole('alert')).not.toBeInTheDocument()
+    expect(resetStartInput.value).toMatch(/^\d{4}-\d{2}-\d{2} \d{2}:\d{2}:\d{2}$/)
   })
 
   it('excludes overscan points from table and summary, keeps chart mounted on empty window, and cancels superseded background reload via AbortSignal', async () => {
@@ -702,7 +761,7 @@ describe('DispatchTrendsTab', () => {
     const firstReloadSignal = vi.mocked(getTelemetryHistory).mock.calls[1][1]?.signal
     expect(firstReloadSignal?.aborted).toBe(false)
 
-    await userEvent.click(screen.getByRole('button', { name: '24h' }))
+    await selectQuickPresetFromToolbar('24h')
     await waitFor(() => {
       expect(getTelemetryHistory).toHaveBeenCalledTimes(3)
     })
@@ -875,7 +934,7 @@ describe('DispatchTrendsTab Follow Live polling', () => {
     )
     await userEvent.click(screen.getByTestId('dispatch-trends-refresh'))
     await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(1))
-    await userEvent.click(screen.getByRole('button', { name: '15m' }))
+    await selectQuickPresetFromToolbar('15m')
     await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(2))
     vi.useFakeTimers()
     const toggle = screen.getByRole('button', { name: 'Follow Live' })
@@ -904,7 +963,7 @@ describe('DispatchTrendsTab Follow Live polling', () => {
     await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(1))
     const chart = screen.getByTestId('dispatch-trends-chart')
     fireEvent.change(within(chart).getByRole('slider', { name: 'Y scale' }), { target: { value: '1' } })
-    await userEvent.click(screen.getByRole('button', { name: '15m' }))
+    await selectQuickPresetFromToolbar('15m')
     await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(2))
     expect(followLiveToggle).toBeEnabled()
     const yAxis = within(chart).getByTestId('dispatch-trends-y-axis')
@@ -935,7 +994,7 @@ describe('DispatchTrendsTab Follow Live polling', () => {
     } finally { vi.useRealTimers() }
   }, 20_000)
 
-  it('protects edited range drafts, avoids committing an unedited blur after a live tick, resets drafts on Follow Live, and recovers polling after invalid maxPoints', async () => {
+  it('protects open range drafts during live ticks, resets discarded drafts on Follow Live, and recovers polling after invalid maxPoints', async () => {
     vi.mocked(getEdgeServerCatalog).mockResolvedValue({ edgeServerId: 'edge-1', telemetry: [{ deviceId: 'pump-1', metric: 'temperature', valueType: 'number', label: 'Pump temperature' }], commands: [] })
     vi.mocked(getTelemetryHistory).mockResolvedValue(createHistoryResponse('edge-1', 'pump-1', 'temperature'))
     render(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-1')} />)
@@ -943,32 +1002,47 @@ describe('DispatchTrendsTab Follow Live polling', () => {
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Числовая метрика телеметрии' }), 'pump-1:temperature')
     await userEvent.click(screen.getByTestId('dispatch-trends-refresh'))
     await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(1))
-    await userEvent.click(screen.getByRole('button', { name: '15m' }))
+    await selectQuickPresetFromToolbar('15m')
     await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(2))
     vi.useFakeTimers()
     try {
       const toggle = screen.getByRole('button', { name: 'Follow Live' })
       await act(async () => { fireEvent.click(toggle); await Promise.resolve() })
-      const startInput = screen.getByRole('textbox', { name: 'Дата начала' })
-      const beforeTick = startInput.getAttribute('value') ?? (startInput as HTMLInputElement).value
+      const trigger = screen.getByRole('button', { name: 'Выбор диапазона времени' })
+      const beforeTickLabel = trigger.textContent
+      fireEvent.click(trigger)
+      const dialog = screen.getByRole('dialog')
+      const startInput = within(dialog).getByRole('textbox', { name: 'Начало' }) as HTMLInputElement
+      const initialDraft = startInput.value
       fireEvent.focus(startInput)
       await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
       expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
       fireEvent.blur(startInput)
       expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
-      expect((startInput as HTMLInputElement).value).not.toBe(beforeTick)
+      expect(trigger.textContent).not.toBe(beforeTickLabel)
+      expect(startInput.value).toBe(initialDraft)
 
       fireEvent.focus(startInput)
       fireEvent.change(startInput, { target: { value: '2026-01-01 00:00:00' } })
-      const editedDraft = (startInput as HTMLInputElement).value
+      const editedDraft = startInput.value
       await act(async () => { await vi.advanceTimersByTimeAsync(5_000) })
       expect(getTelemetryHistory).toHaveBeenCalledTimes(5)
-      expect((startInput as HTMLInputElement).value).toBe(editedDraft)
+      expect(startInput.value).toBe(editedDraft)
 
-      fireEvent.click(toggle)
-      fireEvent.click(toggle)
+      fireEvent.click(within(dialog).getByRole('button', { name: 'Отмена' }))
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      await act(async () => {
+        fireEvent.click(toggle)
+        fireEvent.click(toggle)
+        await Promise.resolve()
+      })
       expect(getTelemetryHistory).toHaveBeenCalledTimes(6)
-      expect((startInput as HTMLInputElement).value).not.toBe(editedDraft)
+      fireEvent.click(trigger)
+      const reopenedStartInput = within(screen.getByRole('dialog')).getByRole('textbox', {
+        name: 'Начало',
+      }) as HTMLInputElement
+      expect(reopenedStartInput.value).not.toBe(editedDraft)
+      fireEvent.click(within(screen.getByRole('dialog')).getByRole('button', { name: 'Отмена' }))
 
       const maxPoints = screen.getByRole('spinbutton', { name: 'Максимум точек' })
       fireEvent.change(maxPoints, { target: { value: '0' } })
@@ -1060,9 +1134,18 @@ describe('DispatchTrendsTab Follow Live polling', () => {
   it('auto-pauses on an explicit Start / End commit', async () => {
     const { toggle } = await prepareFollowLive()
     try {
-      const startInput = screen.getByRole('textbox', { name: 'Дата начала' })
-      fireEvent.change(startInput, { target: { value: '2026-05-13 08:00:00' } })
-      fireEvent.blur(startInput)
+      const trigger = screen.getByRole('button', { name: 'Выбор диапазона времени' })
+      fireEvent.click(trigger)
+      const dialog = screen.getByRole('dialog')
+      const startInput = within(dialog).getByRole('textbox', { name: 'Начало' })
+      const validStartText = formatDispatchTrendsLocalInput(Date.now() - 2 * 60 * 60 * 1_000)
+      fireEvent.change(startInput, { target: { value: validStartText } })
+      await act(async () => {
+        fireEvent.click(within(dialog).getByRole('button', { name: 'Применить' }))
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
       expect(getTelemetryHistory).toHaveBeenCalledTimes(4)
       expect(vi.mocked(getTelemetryHistory).mock.calls[3][1]?.signal?.aborted).toBe(false)
       expect(toggle).toHaveAttribute('aria-pressed', 'false')
@@ -1074,11 +1157,25 @@ describe('DispatchTrendsTab Follow Live polling', () => {
   it('resets an edited range draft when the selected Edge changes', async () => {
     const { rerender } = await prepareFollowLive()
     try {
-      const startInput = screen.getByRole('textbox', { name: 'Дата начала' }) as HTMLInputElement
+      const trigger = screen.getByRole('button', { name: 'Выбор диапазона времени' })
+      fireEvent.click(trigger)
+      const dialog = screen.getByRole('dialog')
+      const startInput = within(dialog).getByRole('textbox', {
+        name: 'Начало',
+      }) as HTMLInputElement
       fireEvent.change(startInput, { target: { value: '2026-01-01 00:00:00' } })
       const editedDraft = startInput.value
-      rerender(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-2')} />)
-      expect(startInput.value).not.toBe(editedDraft)
+      await act(async () => {
+        rerender(<DispatchTrendsTab workspaceContext={createWorkspaceContext('edge-2')} />)
+        await Promise.resolve()
+        await Promise.resolve()
+      })
+      expect(screen.queryByRole('dialog')).not.toBeInTheDocument()
+      fireEvent.click(trigger)
+      const reopenedStartInput = within(screen.getByRole('dialog')).getByRole('textbox', {
+        name: 'Начало',
+      }) as HTMLInputElement
+      expect(reopenedStartInput.value).not.toBe(editedDraft)
     } finally {
       vi.useRealTimers()
     }
@@ -1108,7 +1205,7 @@ describe('DispatchTrendsTab Follow Live polling', () => {
     await userEvent.selectOptions(await screen.findByRole('combobox', { name: 'Числовая метрика телеметрии' }), 'pump-1:temperature')
     await userEvent.click(screen.getByTestId('dispatch-trends-refresh'))
     await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(1))
-    await userEvent.click(screen.getByRole('button', { name: '15m' }))
+    await selectQuickPresetFromToolbar('15m')
     await waitFor(() => expect(getTelemetryHistory).toHaveBeenCalledTimes(2))
     vi.useFakeTimers()
     try {
