@@ -22,7 +22,6 @@ export interface NormalizedWheelDeltas {
 }
 
 export interface ResolveWheelGestureIntentParams extends NormalizeWheelDeltasParams {
-  isFocused: boolean
   disabled?: boolean
 }
 
@@ -107,8 +106,8 @@ export function normalizeWheelDeltas({
 
 /**
  * Resolves whether a wheel event should pass through for vertical page
- * scrolling, zoom the X viewport, pan horizontally on trackpad deltaX,
- * or be ignored as a no-op.
+ * scrolling, zoom the X viewport on ctrl/meta wheel, pan horizontally on
+ * trackpad deltaX, or be ignored as a no-op.
  */
 export function resolveWheelGestureIntent({
   deltaX,
@@ -117,7 +116,6 @@ export function resolveWheelGestureIntent({
   containerHeight,
   ctrlKey = false,
   metaKey = false,
-  isFocused,
   disabled = false,
 }: ResolveWheelGestureIntentParams): WheelGestureIntent {
   if (disabled) {
@@ -158,13 +156,6 @@ export function resolveWheelGestureIntent({
     }
   }
 
-  if (!isFocused) {
-    return {
-      type: 'passthrough',
-      preventDefault: false,
-    }
-  }
-
   if (Math.abs(normX) > Math.abs(normY)) {
     return {
       type: 'pan-x',
@@ -174,8 +165,7 @@ export function resolveWheelGestureIntent({
   }
 
   return {
-    type: 'zoom',
-    preventDefault: true,
-    deltaY: normY,
+    type: 'passthrough',
+    preventDefault: false,
   }
 }

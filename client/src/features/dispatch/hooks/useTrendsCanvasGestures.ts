@@ -386,7 +386,6 @@ export function useTrendsCanvasGestures(
         containerHeight: bounds.height,
         ctrlKey: event.ctrlKey,
         metaKey: event.metaKey,
-        isFocused: document.activeElement === container,
         disabled: current.disabled,
       })
 
@@ -506,12 +505,8 @@ export function useTrendsCanvasGestures(
           return
         }
 
-        const container = propsRef.current.containerRef.current
-        if (container && typeof container.focus === 'function') {
-          container.focus({ preventScroll: true })
-        }
-
         if (event.shiftKey) {
+          const container = propsRef.current.containerRef.current
           if (!container) {
             return
           }
