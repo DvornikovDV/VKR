@@ -5,18 +5,29 @@ import {
   useLayoutEffect,
   useRef,
   useState,
+  type KeyboardEvent as ReactKeyboardEvent,
   type RefObject,
 } from 'react'
 import { createPortal } from 'react-dom'
 import { Calendar, ChevronLeft, ChevronRight } from 'lucide-react'
+import { DispatchTrendsCalendar } from '@/features/dispatch/components/DispatchTrendsCalendar'
 import type { DispatchTrendsQuickInterval } from '@/features/dispatch/hooks/useDispatchTrendsViewport'
-import type {
-  DispatchTrendsPreset,
-  DispatchTrendsRetentionConfig,
-  DispatchTrendsViewportWindow,
+import {
+  DISPATCH_TRENDS_MIN_VIEW_SPAN_MS,
+  filterAvailableDispatchTrendsPresets,
+  formatDispatchTrendsLocalInput,
+  type DispatchTrendsPreset,
+  type DispatchTrendsRetentionConfig,
+  type DispatchTrendsViewportWindow,
 } from '@/features/dispatch/model/trends'
 import {
+  applyTrendsCalendarDayClick,
+  clampDraftToRetentionAtNow,
+  createTrendsCalendarShortcutRange,
   formatDispatchTrendsRangeLabel,
+  parseDispatchTrendsFlexibleInput,
+  validateAndClampTrendsDraft,
+  type TrendsDraftValidationResult,
   type TrendsStepDirection,
 } from '@/features/dispatch/model/trendsRangePicker'
 
@@ -215,9 +226,326 @@ export function DispatchTrendsRangePickerTrigger({
   )
 }
 
+interface DispatchTrendsRangePickerBodyProps {
+  viewStart: number
+  viewEnd: number
+  activePreset?: DispatchTrendsPreset | null
+  availablePresets?: readonly DispatchTrendsPreset[]
+  retention?: DispatchTrendsRetentionConfig
+  onClose: () => void
+  onSelectQuickInterval?: (interval: DispatchTrendsQuickInterval) => void
+  onCommitCustomRange?: (nextWindow: DispatchTrendsViewportWindow) => void
+  now?: () => number
+}
+
+type DraftValidationError = Extract<TrendsDraftValidationResult, { ok: false }>
+
+function resolveInitialCalendarCursor(viewEnd: number, nowMs: number): { year: number; month: number } {
+  const anchorMs = Number.isFinite(viewEnd) ? viewEnd : nowMs
+  const anchorDate = new Date(anchorMs)
+  return {
+    year: anchorDate.getFullYear(),
+    month: anchorDate.getMonth(),
+  }
+}
+
+function DispatchTrendsRangePickerBody({
+  viewStart,
+  viewEnd,
+  activePreset = null,
+  availablePresets,
+  retention,
+  onClose,
+  onSelectQuickInterval,
+  onCommitCustomRange,
+  now = Date.now,
+}: DispatchTrendsRangePickerBodyProps) {
+  const endInputId = useId()
+  const [startText, setStartText] = useState(() => formatDispatchTrendsLocalInput(viewStart))
+  const [endText, setEndText] = useState(() => formatDispatchTrendsLocalInput(viewEnd))
+  const [pendingStartDateKey, setPendingStartDateKey] = useState<string | null>(null)
+  const [draftError, setDraftError] = useState<DraftValidationError | null>(null)
+  const [calendarCursor, setCalendarCursor] = useState(() =>
+    resolveInitialCalendarCursor(viewEnd, now()),
+  )
+
+  const currentNowMs = now()
+  const resolvedPresets =
+    availablePresets ?? filterAvailableDispatchTrendsPresets(retention, currentNowMs)
+  const todayShortcut = createTrendsCalendarShortcutRange({
+    shortcut: 'today',
+    nowMs: currentNowMs,
+    retention,
+  })
+  const yesterdayShortcut = createTrendsCalendarShortcutRange({
+    shortcut: 'yesterday',
+    nowMs: currentNowMs,
+    retention,
+  })
+  const parsedDraftStartMs = parseDispatchTrendsFlexibleInput(startText)
+  const parsedDraftEndMs = parseDispatchTrendsFlexibleInput(endText)
+
+  function handleQuickSelect(interval: DispatchTrendsQuickInterval) {
+    setDraftError(null)
+    onSelectQuickInterval?.(interval)
+    onClose()
+  }
+
+  function handleCalendarDaySelect(clickedDateKey: string) {
+    const nextSelection = applyTrendsCalendarDayClick({
+      clickedDateKey,
+      startText,
+      endText,
+      pendingStartDateKey,
+    })
+    setStartText(nextSelection.startText)
+    setEndText(nextSelection.endText)
+    setPendingStartDateKey(nextSelection.pendingStartDateKey)
+    setDraftError(null)
+  }
+
+  function handleSnapEndToNow() {
+    const freshNowMs = now()
+    setEndText(formatDispatchTrendsLocalInput(freshNowMs))
+    setPendingStartDateKey(null)
+    setDraftError(null)
+  }
+
+  function commitValidatedWindow(windowToCommit: DispatchTrendsViewportWindow) {
+    setDraftError(null)
+    setStartText(formatDispatchTrendsLocalInput(windowToCommit.viewStart))
+    setEndText(formatDispatchTrendsLocalInput(windowToCommit.viewEnd))
+    onCommitCustomRange?.(windowToCommit)
+    onClose()
+  }
+
+  function handleApplyCustomRange() {
+    const freshNowMs = now()
+    const validation = validateAndClampTrendsDraft({
+      startText,
+      endText,
+      nowMs: freshNowMs,
+      retention,
+    })
+
+    if (!validation.ok) {
+      setDraftError(validation)
+      return
+    }
+
+    commitValidatedWindow({
+      viewStart: validation.viewStart,
+      viewEnd: validation.viewEnd,
+    })
+  }
+
+  function handleClampAndApply() {
+    const freshNowMs = now()
+    const startMs = parseDispatchTrendsFlexibleInput(startText)
+    const endMs = parseDispatchTrendsFlexibleInput(endText)
+
+    if (startMs === null || endMs === null) {
+      handleApplyCustomRange()
+      return
+    }
+
+    const clamped = clampDraftToRetentionAtNow({
+      startMs,
+      endMs,
+      nowMs: freshNowMs,
+      retention,
+    })
+
+    if (clamped.viewEnd - clamped.viewStart < DISPATCH_TRENDS_MIN_VIEW_SPAN_MS) {
+      handleApplyCustomRange()
+      return
+    }
+
+    commitValidatedWindow(clamped)
+  }
+
+  function handleInputKeyDown(event: ReactKeyboardEvent<HTMLInputElement>) {
+    if (event.key !== 'Enter') {
+      return
+    }
+    event.preventDefault()
+    event.stopPropagation()
+    handleApplyCustomRange()
+  }
+
+  return (
+    <>
+      <div className="mt-3 grid gap-3 md:grid-cols-[minmax(10rem,0.85fr)_minmax(0,1.65fr)]">
+        <section
+          aria-label="Быстрые интервалы"
+          className="flex flex-col gap-2 border-b border-[#1f2a3d] pb-3 md:border-b-0 md:border-r md:pb-0 md:pr-3"
+        >
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#94a3b8]">
+            Быстрые интервалы
+          </p>
+          <div className="flex flex-wrap gap-1.5 md:flex-col">
+            {resolvedPresets.map((preset) => {
+              const isActive = activePreset === preset
+              return (
+                <button
+                  key={preset}
+                  type="button"
+                  data-testid={`dispatch-trends-quick-preset-${preset}`}
+                  aria-pressed={isActive}
+                  onClick={() => handleQuickSelect(preset)}
+                  className={
+                    isActive
+                      ? 'min-h-8 rounded border border-[#38bdf8] bg-[#164e63] px-2.5 py-1 text-left text-xs font-semibold text-white transition'
+                      : 'min-h-8 rounded border border-[#334155] bg-[#0f1929] px-2.5 py-1 text-left text-xs font-medium text-[#cbd5e1] transition hover:border-[#38bdf8] hover:text-white'
+                  }
+                >
+                  {preset}
+                </button>
+              )
+            })}
+          </div>
+          <div className="flex flex-wrap gap-1.5 border-t border-[#1f2a3d] pt-2 md:flex-col">
+            <button
+              type="button"
+              data-testid="dispatch-trends-quick-today"
+              disabled={!todayShortcut.available}
+              onClick={() => handleQuickSelect('today')}
+              className="min-h-8 rounded border border-[#334155] bg-[#0f1929] px-2.5 py-1 text-left text-xs font-medium text-[#cbd5e1] transition hover:border-[#38bdf8] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Сегодня
+            </button>
+            <button
+              type="button"
+              data-testid="dispatch-trends-quick-yesterday"
+              disabled={!yesterdayShortcut.available}
+              onClick={() => handleQuickSelect('yesterday')}
+              className="min-h-8 rounded border border-[#334155] bg-[#0f1929] px-2.5 py-1 text-left text-xs font-medium text-[#cbd5e1] transition hover:border-[#38bdf8] hover:text-white disabled:cursor-not-allowed disabled:opacity-40"
+            >
+              Вчера
+            </button>
+          </div>
+        </section>
+
+        <section aria-label="Произвольный интервал" className="flex min-w-0 flex-col gap-2.5">
+          <p className="text-[11px] font-semibold uppercase tracking-wide text-[#94a3b8]">
+            Произвольный интервал
+          </p>
+
+          <DispatchTrendsCalendar
+            displayYear={calendarCursor.year}
+            displayMonth={calendarCursor.month}
+            selectedStartMs={parsedDraftStartMs}
+            selectedEndMs={parsedDraftEndMs}
+            nowMs={currentNowMs}
+            retention={retention}
+            onNavigateMonth={(year, month) => setCalendarCursor({ year, month })}
+            onSelectDay={handleCalendarDaySelect}
+          />
+
+          <div className="grid gap-2 sm:grid-cols-2">
+            <label className="flex min-w-0 flex-col gap-1">
+              <span className="text-[11px] font-medium uppercase tracking-wide text-[#94a3b8]">
+                Начало
+              </span>
+              <input
+                type="text"
+                aria-label="Начало"
+                data-testid="dispatch-trends-range-start-input"
+                value={startText}
+                placeholder="YYYY-MM-DD HH:mm:ss"
+                onChange={(event) => {
+                  setStartText(event.target.value)
+                  setPendingStartDateKey(null)
+                  setDraftError(null)
+                }}
+                onKeyDown={handleInputKeyDown}
+                className="min-h-8 w-full rounded border border-[#334155] bg-[#0f1929] px-2 py-1 text-xs text-white tabular-nums focus:border-[#38bdf8] focus:outline-none"
+              />
+            </label>
+
+            <div className="flex min-w-0 flex-col gap-1">
+              <label
+                htmlFor={endInputId}
+                className="text-[11px] font-medium uppercase tracking-wide text-[#94a3b8]"
+              >
+                Конец
+              </label>
+              <div className="flex items-center gap-1.5">
+                <input
+                  id={endInputId}
+                  type="text"
+                  aria-label="Конец"
+                  data-testid="dispatch-trends-range-end-input"
+                  value={endText}
+                  placeholder="YYYY-MM-DD HH:mm:ss"
+                  onChange={(event) => {
+                    setEndText(event.target.value)
+                    setPendingStartDateKey(null)
+                    setDraftError(null)
+                  }}
+                  onKeyDown={handleInputKeyDown}
+                  className="min-h-8 min-w-0 flex-1 rounded border border-[#334155] bg-[#0f1929] px-2 py-1 text-xs text-white tabular-nums focus:border-[#38bdf8] focus:outline-none"
+                />
+                <button
+                  type="button"
+                  data-testid="dispatch-trends-range-now"
+                  onClick={handleSnapEndToNow}
+                  className="min-h-8 shrink-0 rounded border border-[#334155] bg-[#0f1929] px-2.5 py-1 text-xs font-medium text-[#cbd5e1] transition hover:border-[#38bdf8] hover:text-white"
+                >
+                  Сейчас
+                </button>
+              </div>
+            </div>
+          </div>
+
+          {draftError ? (
+            <div
+              role="alert"
+              data-testid="dispatch-trends-range-error"
+              className="flex flex-wrap items-center justify-between gap-2 rounded border border-[var(--color-danger)] bg-[#190f16] px-2.5 py-2 text-xs text-[#fecdd3]"
+            >
+              <span>{draftError.message}</span>
+              {draftError.reason === 'before-retention' && draftError.canClamp ? (
+                <button
+                  type="button"
+                  data-testid="dispatch-trends-range-clamp-apply"
+                  onClick={handleClampAndApply}
+                  className="rounded border border-[#fb7185]/60 bg-[#2a121d] px-2 py-1 text-xs font-medium text-[#ffe4e6] transition hover:border-[#fda4af] hover:bg-[#3b1828]"
+                >
+                  Ограничить и применить
+                </button>
+              ) : null}
+            </div>
+          ) : null}
+        </section>
+      </div>
+
+      <div className="mt-3 flex items-center justify-end gap-2 border-t border-[#1f2a3d] pt-2">
+        <button
+          type="button"
+          data-testid="dispatch-trends-range-cancel"
+          onClick={onClose}
+          className="min-h-8 rounded border border-[#334155] bg-[#0f1929] px-3 py-1 text-xs font-medium text-[#cbd5e1] transition hover:border-[#38bdf8] hover:text-white"
+        >
+          Отмена
+        </button>
+        <button
+          type="button"
+          data-testid="dispatch-trends-range-apply"
+          onClick={handleApplyCustomRange}
+          className="min-h-8 rounded border border-[#38bdf8] bg-[#0f172a] px-3 py-1 text-xs font-semibold text-[#e0f2fe] transition hover:bg-[#123049]"
+        >
+          Применить
+        </button>
+      </div>
+    </>
+  )
+}
+
 /**
  * Renders the portaled `document.body` range dialog shell with fixed anchor positioning,
- * Esc focus return, outside-click filtering, Edge-change auto-close, and listener cleanup.
+ * Esc focus return, outside-click filtering, Edge-change auto-close, listener cleanup,
+ * draft isolation, Quick Intervals, and Custom Range calendar/validation controls.
  */
 export function DispatchTrendsRangePickerDialog({
   isOpen,
@@ -226,7 +554,13 @@ export function DispatchTrendsRangePickerDialog({
   edgeId,
   viewStart,
   viewEnd,
+  activePreset = null,
+  availablePresets,
+  retention,
   onClose,
+  onSelectQuickInterval,
+  onCommitCustomRange,
+  now,
 }: DispatchTrendsRangePickerDialogProps) {
   const popoverRef = useRef<HTMLDivElement | null>(null)
   const prevEdgeIdRef = useRef<string | null>(edgeId)
@@ -343,16 +677,19 @@ export function DispatchTrendsRangePickerDialog({
           <p className="truncate text-xs text-[#cbd5e1] tabular-nums">{rangeLabel}</p>
         </div>
       </div>
-      <div className="mt-3 flex items-center justify-end gap-2 border-t border-[#1f2a3d] pt-2">
-        <button
-          type="button"
-          data-testid="dispatch-trends-range-cancel"
-          onClick={onClose}
-          className="min-h-8 rounded border border-[#334155] bg-[#0f1929] px-3 py-1 text-xs font-medium text-[#cbd5e1] transition hover:border-[#38bdf8] hover:text-white"
-        >
-          Отмена
-        </button>
-      </div>
+
+      <DispatchTrendsRangePickerBody
+        key={edgeId ?? 'no-edge'}
+        viewStart={viewStart}
+        viewEnd={viewEnd}
+        activePreset={activePreset}
+        availablePresets={availablePresets}
+        retention={retention}
+        onClose={onClose}
+        onSelectQuickInterval={onSelectQuickInterval}
+        onCommitCustomRange={onCommitCustomRange}
+        now={now}
+      />
     </div>,
     document.body,
   )
