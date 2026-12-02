@@ -47,10 +47,125 @@ export type TrendsDraftValidationResult =
       clampedWindow: DispatchTrendsViewportWindow | null
     }
 
+export type TrendsCalendarShortcut = 'today' | 'yesterday'
+
+export interface CreateTrendsCalendarShortcutParams {
+  shortcut: TrendsCalendarShortcut
+  nowMs?: number
+  retention?: DispatchTrendsRetentionConfig
+}
+
+export type TrendsCalendarShortcutResult =
+  | {
+      available: true
+      viewStart: number
+      viewEnd: number
+    }
+  | {
+      available: false
+      viewStart: null
+      viewEnd: null
+    }
+
+export type TrendsStepDirection = 'backward' | 'forward'
+
+export interface TrendsStepParams {
+  viewStart: number
+  viewEnd: number
+  nowMs?: number
+  retention?: DispatchTrendsRetentionConfig
+  followLive?: boolean
+}
+
+export interface TrendsStepAvailability {
+  canStepBackward: boolean
+  canStepForward: boolean
+  minAllowedMs: number | null
+  edgeToleranceMs: number
+}
+
+export interface StepTrendsWindowParams extends TrendsStepParams {
+  direction: TrendsStepDirection
+}
+
+export interface BuildTrendsCalendarMonthGridParams {
+  year: number
+  month: number
+  selectedStartMs?: number | null
+  selectedEndMs?: number | null
+  nowMs?: number
+  retention?: DispatchTrendsRetentionConfig
+}
+
+export interface TrendsCalendarDayCell {
+  dateKey: string
+  year: number
+  month: number
+  day: number
+  weekdayIndex: number
+  isCurrentMonth: boolean
+  isToday: boolean
+  isFuture: boolean
+  isBeforeRetention: boolean
+  isDisabled: boolean
+  isStart: boolean
+  isEnd: boolean
+  isInRange: boolean
+}
+
+export interface TrendsCalendarMonthGrid {
+  year: number
+  month: number
+  weekdayLabels: readonly string[]
+  days: TrendsCalendarDayCell[]
+  weeks: TrendsCalendarDayCell[][]
+  canGoPrevMonth: boolean
+  canGoNextMonth: boolean
+  minYear: number | null
+  maxYear: number
+}
+
+export interface ApplyTrendsCalendarDayClickParams {
+  clickedDateKey: string
+  startText: string
+  endText: string
+  pendingStartDateKey: string | null
+}
+
+export interface ApplyTrendsCalendarDayClickResult {
+  startText: string
+  endText: string
+  pendingStartDateKey: string | null
+  startDateKey: string
+  endDateKey: string
+}
+
+export const DISPATCH_TRENDS_WEEKDAY_LABELS = ['Пн', 'Вт', 'Ср', 'Чт', 'Пт', 'Сб', 'Вс'] as const
+
+export const DISPATCH_TRENDS_MONTH_LABELS = [
+  'Январь',
+  'Февраль',
+  'Март',
+  'Апрель',
+  'Май',
+  'Июнь',
+  'Июль',
+  'Август',
+  'Сентябрь',
+  'Октябрь',
+  'Ноябрь',
+  'Декабрь',
+] as const
+
+const MAX_FORWARD_EDGE_TOLERANCE_MS = 1_000
+const CALENDAR_WEEK_COUNT = 6
+const CALENDAR_DAYS_PER_WEEK = 7
 const SPACE_YMD_PATTERN = /^(\d{4})-(\d{2})-(\d{2})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/
 const ISO_YMD_PATTERN =
   /^(\d{4})-(\d{2})-(\d{2})[Tt](\d{2}):(\d{2})(?::(\d{2}))?(?:\.(\d{1,3}))?(?:([Zz])|([+-])(\d{2}):(\d{2}))?$/
 const DOT_DMY_PATTERN = /^(\d{2})\.(\d{2})\.(\d{4})\s+(\d{2}):(\d{2})(?::(\d{2}))?$/
+const DATE_KEY_PATTERN = /^(\d{4})-(\d{2})-(\d{2})$/
+const TRAILING_HMS_PATTERN = /(?:^|[\sT])(\d{2}):(\d{2})(?::(\d{2}))?$/
 const MERIDIEM_PATTERN = /\b(?:am|pm)\b/i
 
 function padTwoDigits(value: number): string {
@@ -349,5 +464,454 @@ export function validateAndClampTrendsDraft({
     viewEnd: endMs,
     normalizedStartText: formatDispatchTrendsLocalInput(startMs),
     normalizedEndText: formatDispatchTrendsLocalInput(endMs),
+  }
+}
+
+/**
+ * Computes `Сегодня` (`00:00:00..now`) or `Вчера` (`00:00:00..23:59:59`) bounds clipped to
+ * active retention and marks the shortcut unavailable when clipped span < DISPATCH_TRENDS_MIN_VIEW_SPAN_MS.
+ */
+export function createTrendsCalendarShortcutRange({
+  shortcut,
+  nowMs = Date.now(),
+  retention,
+}: CreateTrendsCalendarShortcutParams): TrendsCalendarShortcutResult {
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const nowDate = new Date(safeNowMs)
+  const minAllowed = resolveDispatchTrendsRetentionMinMs(safeNowMs, retention)
+
+  const dayOffset = shortcut === 'today' ? 0 : -1
+  const rawStart = new Date(
+    nowDate.getFullYear(),
+    nowDate.getMonth(),
+    nowDate.getDate() + dayOffset,
+    0,
+    0,
+    0,
+    0,
+  ).getTime()
+  const rawEnd =
+    shortcut === 'today'
+      ? safeNowMs
+      : new Date(
+          nowDate.getFullYear(),
+          nowDate.getMonth(),
+          nowDate.getDate() - 1,
+          23,
+          59,
+          59,
+          0,
+        ).getTime()
+
+  const clippedStart = minAllowed === null ? rawStart : Math.max(rawStart, minAllowed)
+  const clippedEnd = Math.min(safeNowMs, rawEnd)
+
+  if (clippedEnd - clippedStart < DISPATCH_TRENDS_MIN_VIEW_SPAN_MS) {
+    return {
+      available: false,
+      viewStart: null,
+      viewEnd: null,
+    }
+  }
+
+  return {
+    available: true,
+    viewStart: clippedStart,
+    viewEnd: clippedEnd,
+  }
+}
+
+interface ResolvedStepContext {
+  safeNowMs: number
+  minAllowedMs: number | null
+  rawStart: number
+  rawEnd: number
+  span: number
+  edgeToleranceMs: number
+  canStepBackward: boolean
+  canStepForward: boolean
+  isFiniteWindow: boolean
+}
+
+function resolveStepContext({
+  viewStart,
+  viewEnd,
+  nowMs = Date.now(),
+  retention,
+  followLive = false,
+}: TrendsStepParams): ResolvedStepContext {
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const minAllowedMs = resolveDispatchTrendsRetentionMinMs(safeNowMs, retention)
+
+  if (!Number.isFinite(viewStart) || !Number.isFinite(viewEnd)) {
+    return {
+      safeNowMs,
+      minAllowedMs,
+      rawStart: safeNowMs,
+      rawEnd: safeNowMs,
+      span: 0,
+      edgeToleranceMs: 1,
+      canStepBackward: false,
+      canStepForward: false,
+      isFiniteWindow: false,
+    }
+  }
+
+  const rawStart = Math.min(viewStart, viewEnd)
+  const rawEnd = Math.max(viewStart, viewEnd)
+  const rawSpan = rawEnd - rawStart
+  const baseSpan = rawSpan > 0 ? rawSpan : DISPATCH_TRENDS_MIN_VIEW_SPAN_MS
+  const maxAvailableSpan = minAllowedMs === null ? Infinity : Math.max(0, safeNowMs - minAllowedMs)
+  const span = minAllowedMs === null ? baseSpan : Math.min(baseSpan, maxAvailableSpan)
+  const edgeToleranceMs = Math.min(
+    MAX_FORWARD_EDGE_TOLERANCE_MS,
+    Math.max(1, Math.floor(span / 2)),
+  )
+
+  return {
+    safeNowMs,
+    minAllowedMs,
+    rawStart,
+    rawEnd,
+    span,
+    edgeToleranceMs,
+    canStepBackward: span > 0 && (minAllowedMs === null || rawStart > minAllowedMs),
+    canStepForward: span > 0 && !followLive && rawEnd < safeNowMs - edgeToleranceMs,
+    isFiniteWindow: true,
+  }
+}
+
+/**
+ * Evaluates whether backward (`◀`) and forward (`▶`) window steppers are enabled at `nowMs`.
+ */
+export function getTrendsStepAvailability(params: TrendsStepParams): TrendsStepAvailability {
+  const context = resolveStepContext(params)
+  return {
+    canStepBackward: context.canStepBackward,
+    canStepForward: context.canStepForward,
+    minAllowedMs: context.minAllowedMs,
+    edgeToleranceMs: context.edgeToleranceMs,
+  }
+}
+
+function clampStepWindowToBounds(
+  rawStart: number,
+  rawEnd: number,
+  span: number,
+  safeNowMs: number,
+  minAllowedMs: number | null,
+): DispatchTrendsViewportWindow {
+  if (minAllowedMs !== null && rawStart < minAllowedMs) {
+    const viewStart = Math.min(safeNowMs, minAllowedMs)
+    return {
+      viewStart,
+      viewEnd: Math.min(safeNowMs, viewStart + span),
+    }
+  }
+
+  if (rawEnd > safeNowMs) {
+    const rawCandidateStart = safeNowMs - span
+    const clampedStart =
+      minAllowedMs === null ? rawCandidateStart : Math.max(minAllowedMs, rawCandidateStart)
+    return {
+      viewStart: Math.min(safeNowMs, clampedStart),
+      viewEnd: safeNowMs,
+    }
+  }
+
+  return {
+    viewStart: rawStart,
+    viewEnd: rawEnd,
+  }
+}
+
+/**
+ * Shifts `[viewStart, viewEnd]` backward or forward by its active span, executing partial steps
+ * right up to `minAllowed` or `nowMs` while preserving window duration.
+ */
+export function stepTrendsWindow({
+  direction,
+  ...params
+}: StepTrendsWindowParams): DispatchTrendsViewportWindow {
+  const context = resolveStepContext(params)
+  if (!context.isFiniteWindow) {
+    return clampDraftToRetentionAtNow({
+      startMs: params.viewStart,
+      endMs: params.viewEnd,
+      nowMs: context.safeNowMs,
+      retention: params.retention,
+    })
+  }
+
+  const { safeNowMs, minAllowedMs, rawStart, rawEnd, span, canStepBackward, canStepForward } =
+    context
+
+  if (direction === 'backward') {
+    if (!canStepBackward) {
+      return clampStepWindowToBounds(rawStart, rawEnd, span, safeNowMs, minAllowedMs)
+    }
+
+    const rawNextStart = rawStart - span
+    const maxNextStart =
+      minAllowedMs === null ? safeNowMs - span : Math.max(minAllowedMs, safeNowMs - span)
+    const boundedStart = Math.min(maxNextStart, rawNextStart)
+    const nextStart = minAllowedMs === null ? boundedStart : Math.max(minAllowedMs, boundedStart)
+    const nextEnd = Math.min(safeNowMs, nextStart + span)
+    return {
+      viewStart: Math.min(nextEnd, nextStart),
+      viewEnd: nextEnd,
+    }
+  }
+
+  if (!canStepForward) {
+    return clampStepWindowToBounds(rawStart, rawEnd, span, safeNowMs, minAllowedMs)
+  }
+
+  // Ensure stale windows that drifted before minAllowedMs still step into [minAllowedMs, safeNowMs]
+  // with preserved span instead of inverting or shrinking.
+  const minNextEnd =
+    minAllowedMs === null ? rawEnd + span : Math.min(safeNowMs, minAllowedMs + span)
+  const nextEnd = Math.min(safeNowMs, Math.max(minNextEnd, rawEnd + span))
+  const rawNextStart = nextEnd - span
+  const nextStart = minAllowedMs === null ? rawNextStart : Math.max(minAllowedMs, rawNextStart)
+  return {
+    viewStart: Math.min(nextEnd, nextStart),
+    viewEnd: nextEnd,
+  }
+}
+
+function formatDateKeyParts(year: number, monthIndex: number, day: number): string {
+  return `${String(year).padStart(4, '0')}-${padTwoDigits(monthIndex + 1)}-${padTwoDigits(day)}`
+}
+
+function formatLocalDateKey(date: Date): string {
+  return formatDateKeyParts(date.getFullYear(), date.getMonth(), date.getDate())
+}
+
+function parseDateKey(dateKey: string): { year: number; month: number; day: number } | null {
+  const match = DATE_KEY_PATTERN.exec(dateKey.trim())
+  if (!match) {
+    return null
+  }
+
+  const year = Number(match[1])
+  const month = Number(match[2])
+  const day = Number(match[3])
+  const probe = new Date(year, month - 1, day, 0, 0, 0, 0)
+
+  if (probe.getFullYear() !== year || probe.getMonth() !== month - 1 || probe.getDate() !== day) {
+    return null
+  }
+
+  return { year, month: month - 1, day }
+}
+
+function extractPreservedTimeHms(text: string, fallbackHms: string): string {
+  const parsedMs = parseDispatchTrendsFlexibleInput(text)
+  if (parsedMs !== null) {
+    return formatTimeHms(new Date(parsedMs))
+  }
+
+  const trimmed = text.trim()
+  if (!MERIDIEM_PATTERN.test(trimmed)) {
+    const timeMatch = TRAILING_HMS_PATTERN.exec(trimmed)
+    if (timeMatch) {
+      const hour = Number(timeMatch[1])
+      const minute = Number(timeMatch[2])
+      const second = timeMatch[3] === undefined ? 0 : Number(timeMatch[3])
+      if (hour <= 23 && minute <= 59 && second <= 59) {
+        return `${padTwoDigits(hour)}:${padTwoDigits(minute)}:${padTwoDigits(second)}`
+      }
+    }
+  }
+
+  return fallbackHms
+}
+
+/**
+ * Builds a 6x7 Monday-first local calendar grid for the requested month/year with retention,
+ * future-date, today, and selected range states.
+ */
+export function buildTrendsCalendarMonthGrid({
+  year,
+  month,
+  selectedStartMs = null,
+  selectedEndMs = null,
+  nowMs = Date.now(),
+  retention,
+}: BuildTrendsCalendarMonthGridParams): TrendsCalendarMonthGrid {
+  const safeNowMs = Number.isFinite(nowMs) ? nowMs : Date.now()
+  const todayDate = new Date(safeNowMs)
+  const safeYear = Number.isFinite(year) ? Math.trunc(year) : todayDate.getFullYear()
+  const safeMonth = Number.isFinite(month) ? Math.trunc(month) : todayDate.getMonth()
+  const monthAnchor = new Date(safeYear, safeMonth, 1, 0, 0, 0, 0)
+  const normalizedYear = monthAnchor.getFullYear()
+  const normalizedMonth = monthAnchor.getMonth()
+
+  const minAllowedMs = resolveDispatchTrendsRetentionMinMs(safeNowMs, retention)
+  const todayStartMs = new Date(
+    todayDate.getFullYear(),
+    todayDate.getMonth(),
+    todayDate.getDate(),
+    0,
+    0,
+    0,
+    0,
+  ).getTime()
+  const todayKey = formatLocalDateKey(todayDate)
+
+  const selectedStartKey =
+    typeof selectedStartMs === 'number' && Number.isFinite(selectedStartMs)
+      ? formatLocalDateKey(new Date(selectedStartMs))
+      : null
+  const selectedEndKey =
+    typeof selectedEndMs === 'number' && Number.isFinite(selectedEndMs)
+      ? formatLocalDateKey(new Date(selectedEndMs))
+      : null
+
+  const lowKey =
+    selectedStartKey !== null && selectedEndKey !== null
+      ? selectedStartKey <= selectedEndKey
+        ? selectedStartKey
+        : selectedEndKey
+      : null
+  const highKey =
+    selectedStartKey !== null && selectedEndKey !== null
+      ? selectedStartKey <= selectedEndKey
+        ? selectedEndKey
+        : selectedStartKey
+      : null
+
+  const mondayFirstOffset = (monthAnchor.getDay() + 6) % CALENDAR_DAYS_PER_WEEK
+  const totalCells = CALENDAR_WEEK_COUNT * CALENDAR_DAYS_PER_WEEK
+  const days: TrendsCalendarDayCell[] = []
+
+  for (let index = 0; index < totalCells; index += 1) {
+    const cellDate = new Date(
+      normalizedYear,
+      normalizedMonth,
+      1 - mondayFirstOffset + index,
+      0,
+      0,
+      0,
+      0,
+    )
+    const cellYear = cellDate.getFullYear()
+    const cellMonth = cellDate.getMonth()
+    const cellDay = cellDate.getDate()
+    const dayStartMs = cellDate.getTime()
+    const dayEndMs = new Date(cellYear, cellMonth, cellDay + 1, 0, 0, 0, 0).getTime() - 1
+    const dateKey = formatLocalDateKey(cellDate)
+    const isFuture = dayStartMs > todayStartMs
+    const isBeforeRetention = minAllowedMs !== null && dayEndMs < minAllowedMs
+
+    days.push({
+      dateKey,
+      year: cellYear,
+      month: cellMonth,
+      day: cellDay,
+      weekdayIndex: index % CALENDAR_DAYS_PER_WEEK,
+      isCurrentMonth: cellYear === normalizedYear && cellMonth === normalizedMonth,
+      isToday: dateKey === todayKey,
+      isFuture,
+      isBeforeRetention,
+      isDisabled: isFuture || isBeforeRetention,
+      isStart:
+        lowKey !== null
+          ? dateKey === lowKey
+          : selectedStartKey !== null && dateKey === selectedStartKey,
+      isEnd:
+        highKey !== null
+          ? dateKey === highKey
+          : selectedEndKey !== null && dateKey === selectedEndKey,
+      isInRange: lowKey !== null && highKey !== null && dateKey > lowKey && dateKey < highKey,
+    })
+  }
+
+  const weeks: TrendsCalendarDayCell[][] = []
+  for (let row = 0; row < CALENDAR_WEEK_COUNT; row += 1) {
+    const offset = row * CALENDAR_DAYS_PER_WEEK
+    weeks.push(days.slice(offset, offset + CALENDAR_DAYS_PER_WEEK))
+  }
+
+  const prevMonthEndMs = monthAnchor.getTime() - 1
+  const nextMonthStartMs = new Date(normalizedYear, normalizedMonth + 1, 1, 0, 0, 0, 0).getTime()
+
+  return {
+    year: normalizedYear,
+    month: normalizedMonth,
+    weekdayLabels: DISPATCH_TRENDS_WEEKDAY_LABELS,
+    days,
+    weeks,
+    canGoPrevMonth: minAllowedMs === null || prevMonthEndMs >= minAllowedMs,
+    canGoNextMonth: nextMonthStartMs <= todayStartMs,
+    minYear: minAllowedMs === null ? null : new Date(minAllowedMs).getFullYear(),
+    maxYear: todayDate.getFullYear(),
+  }
+}
+
+/**
+ * Applies a two-click calendar day selection (supporting reversed clicks and single-day
+ * double-clicks) while replacing only `YYYY-MM-DD` and preserving each bound's `HH:mm:ss`.
+ */
+export function applyTrendsCalendarDayClick({
+  clickedDateKey,
+  startText,
+  endText,
+  pendingStartDateKey,
+}: ApplyTrendsCalendarDayClickParams): ApplyTrendsCalendarDayClickResult {
+  const parsedClick = parseDateKey(clickedDateKey)
+  if (!parsedClick) {
+    const parsedStart = parseDispatchTrendsFlexibleInput(startText)
+    const parsedEnd = parseDispatchTrendsFlexibleInput(endText)
+    return {
+      startText,
+      endText,
+      pendingStartDateKey,
+      startDateKey: parsedStart === null ? '' : formatLocalDateKey(new Date(parsedStart)),
+      endDateKey: parsedEnd === null ? '' : formatLocalDateKey(new Date(parsedEnd)),
+    }
+  }
+
+  const canonicalClickedKey = formatDateKeyParts(
+    parsedClick.year,
+    parsedClick.month,
+    parsedClick.day,
+  )
+  const startHms = extractPreservedTimeHms(startText, '00:00:00')
+  const endHms = extractPreservedTimeHms(endText, '23:59:59')
+  const parsedPending =
+    pendingStartDateKey !== null ? parseDateKey(pendingStartDateKey) : null
+
+  let startDateKey: string
+  let endDateKey: string
+  let nextPending: string | null
+
+  if (!parsedPending) {
+    startDateKey = canonicalClickedKey
+    endDateKey = canonicalClickedKey
+    nextPending = canonicalClickedKey
+  } else {
+    const canonicalPendingKey = formatDateKeyParts(
+      parsedPending.year,
+      parsedPending.month,
+      parsedPending.day,
+    )
+    if (canonicalPendingKey <= canonicalClickedKey) {
+      startDateKey = canonicalPendingKey
+      endDateKey = canonicalClickedKey
+    } else {
+      startDateKey = canonicalClickedKey
+      endDateKey = canonicalPendingKey
+    }
+    nextPending = null
+  }
+
+  return {
+    startText: `${startDateKey} ${startHms}`,
+    endText: `${endDateKey} ${endHms}`,
+    pendingStartDateKey: nextPending,
+    startDateKey,
+    endDateKey,
   }
 }
